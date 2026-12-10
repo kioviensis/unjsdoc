@@ -9,12 +9,23 @@ jobs:
       matrix:
         node: [20, 22]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm test
+      - name: Install dependencies
+        run: npm ci
+      - name: TypeScript compilation check
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
+      - name: Run tests
+        run: npm test
+      - name: Check package files
+        run: npm run check:package
+      - name: Pack dry run
+        run: npm pack --dry-run --ignore-scripts
