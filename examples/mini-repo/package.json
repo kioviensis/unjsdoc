@@ -1,0 +1,8 @@
+{
+  "name": "mini-repo",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "verify": "node scripts/entry.js"
+  }
+}
