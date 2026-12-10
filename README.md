@@ -117,7 +117,7 @@ dependencies installed:
 ```sh
 cd examples/mini-repo
 git init -q && git add -A   # the tool renames via `git mv`
-node ../bin/unjsdoc.mjs --plan lib
+node ../../bin/unjsdoc.mjs --plan lib
 ```
 
 Output:
@@ -138,9 +138,9 @@ DRY-RUN  no files were touched (pass --write to apply)
 Apply the migration bottom-up, then run the migrated tree:
 
 ```sh
-node ../bin/unjsdoc.mjs --write lib/leaf.js
-node ../bin/unjsdoc.mjs --write lib/mid.js
-node ../bin/unjsdoc.mjs --write scripts/entry.js
+node ../../bin/unjsdoc.mjs --write lib/leaf.js
+node ../../bin/unjsdoc.mjs --write lib/mid.js
+node ../../bin/unjsdoc.mjs --write scripts/entry.js
 node scripts/entry.mts      # runs the migrated tree (Node >= 22.18)
 node test/mid.test.js       # CJS test requiring migrated .mts still passes
 ```
