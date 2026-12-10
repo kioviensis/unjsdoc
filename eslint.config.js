@@ -5,4 +5,5 @@ export default tseslint.config(
   { ignores: ["examples/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
+  { rules: { "no-undef": "off" } },
 );
