@@ -31,7 +31,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "check:package": "node scripts/check-package-files.mjs"
   },
   "dependencies": {
     "@types/node": "^26.6.11",
@@ -44,5 +45,13 @@
     "prettier": "^3.7.0",
     "typescript-eslint": "^8.46.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kioviensis/unjsdoc.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kioviensis/unjsdoc/issues"
+  },
+  "homepage": "https://github.com/kioviensis/unjsdoc#readme"
 }

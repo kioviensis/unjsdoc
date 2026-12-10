@@ -1,0 +1,14 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "baseBranches": ["main"],
+  "branchPrefix": "bump/",
+  "branchConcurrentLimit": 0,
+  "assignees": ["kioviensis"],
+  "schedule": ["every 1 day"],
+  "timezone": "Europe/Lisbon",
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": ["at any time"]
+  }
+}
