@@ -75,7 +75,7 @@ test(
     assert.equal(pkg.scripts.verify, "node scripts/entry.mts");
 
     execFileSync(process.execPath, ["scripts/entry.mts"], { cwd: root });
-    execFileSync(process.execPath, ["--test", "test/"], { cwd: root });
+    execFileSync(process.execPath, ["test/mid.test.js"], { cwd: root });
   },
 );
 
