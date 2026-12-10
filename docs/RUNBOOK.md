@@ -26,7 +26,7 @@ working tree is ever left migrated-but-red.
 On a scratch worktree, never the working tree:
 
 ```
-git worktree add ../<project>-rehearse main
+git worktree add ../<project>-rehearse master
 cd ../<project>-rehearse
 unjsdoc --plan lib/<leaf-file>.js
 unjsdoc --write lib/<leaf-file>.js
