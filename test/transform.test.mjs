@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { transformFile } from "../lib/transform.mjs";
-import { nodeTypeRoots } from "../lib/node-types.mjs";
+import { nodeTypeRoots } from "../lib/node-types.mts";
 
 /** @type {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} */
 const externalOnly = (spec) => ({ external: true, unresolved: false, file: null, spec });

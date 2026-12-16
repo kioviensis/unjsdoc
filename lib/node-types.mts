@@ -3,7 +3,6 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 
-/** @returns {string[]} */
-export function nodeTypeRoots() {
+export function nodeTypeRoots(): string[] {
   return [path.dirname(path.dirname(require.resolve("@types/node/package.json")))];
 }
