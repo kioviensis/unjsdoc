@@ -120,7 +120,54 @@ module.exports = { config };
 `;
   const { newText, flags } = run(input);
   assert.deepEqual(flags, []);
-  assert.ok(newText.includes("({ retries: 1 } as { retries: number })"));
+  assert.ok(newText.includes("({ retries: 1 }) as { retries: number }"));
+});
+
+test("multiline casts put the as outside the parens", () => {
+  const input = `// @ts-check
+"use strict";
+const parsed =
+  /** @type {{ n: number }} */ (
+    { n: 1 }
+  );
+module.exports = { parsed };
+`;
+  const { newText, flags } = run(input);
+  assert.deepEqual(flags, []);
+  assert.ok(newText.includes(") as { n: number }"));
+  assert.ok(!newText.includes(" as { n: number })"));
+});
+
+test("casts that are called, indexed, or member-accessed keep the as inside the parens", () => {
+  const input = `// @ts-check
+"use strict";
+
+/**
+ * @param {number} x
+ * @returns {number}
+ */
+function inc(x) { return x + 1; }
+
+/** @typedef {{ mode: string }} Conf */
+
+/**
+ * @param {Conf} conf
+ * @returns {string}
+ */
+function pick(conf) { return conf.mode; }
+
+const out = /** @type {{ (x: number): number }} */ (inc)(2);
+const list = ["a"];
+const conf = { mode: "fast" };
+const first = /** @type {string[]} */ (list)[0];
+const mode = /** @type {Conf} */ (conf).mode;
+module.exports = { out, first, mode };
+`;
+  const { newText, flags } = run(input);
+  assert.deepEqual(flags, []);
+  assert.ok(newText.includes("(inc as { (x: number): number })(2)"));
+  assert.ok(newText.includes("(list as string[])[0]"));
+  assert.ok(newText.includes("(conf as Conf).mode"));
 });
 
 test("template tags convert to type parameters", () => {

@@ -309,7 +309,11 @@ export function transformSyntaxCore({
           if (close === -1) flags.push({ kind: "cast-unbalanced", at: scan });
           else {
             push(scan, after, "");
-            push(close, close + 1, ` as ${typeTags[0].typeText})`);
+            const follower = (/\S/.exec(sourceText.slice(close + 1)) ?? [""])[0];
+            // A trailing "(", "[", ".", or "`" would extend the type when the as goes outside, so those casts keep it inside the parens.
+            if (["(", "[", ".", "`"].includes(follower))
+              push(close, close + 1, ` as ${typeTags[0].typeText})`);
+            else push(close, close + 1, `) as ${typeTags[0].typeText}`);
             owned.push([scan, after]);
           }
         } else {
