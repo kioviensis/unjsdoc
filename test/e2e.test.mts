@@ -10,13 +10,11 @@ const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fixtureSrc = path.join(repoRoot, "examples", "mini-repo");
 const binPath = path.join(repoRoot, "bin", "unjsdoc.mts");
 
-/** @param {string[]} args @param {string} cwd @returns {string} */
-function runBin(args, cwd) {
+function runBin(args: string[], cwd: string): string {
   return execFileSync(process.execPath, [binPath, ...args], { cwd, encoding: "utf8" });
 }
 
-/** @returns {string} */
-function makeFixtureRepo() {
+function makeFixtureRepo(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "unjsdoc-e2e-"));
   fs.cpSync(fixtureSrc, root, { recursive: true });
   execFileSync("git", ["init", "-q"], { cwd: root });
@@ -24,8 +22,7 @@ function makeFixtureRepo() {
   return root;
 }
 
-/** @returns {boolean} */
-function supportsTypeStripping() {
+function supportsTypeStripping(): boolean {
   const [major, minor] = process.versions.node.split(".").map(Number);
   return major >= 24 || (major === 23 && minor >= 6) || (major === 22 && minor >= 18);
 }
@@ -91,8 +88,8 @@ test("flags block the write instead of being converted", () => {
     runBin(["--write", "lib/lazy.js"], root);
     assert.fail("expected a non-zero exit");
   } catch (err) {
-    out = /** @type {{ stdout: string }} */ (err).stdout;
-    assert.equal(/** @type {{ status?: number }} */ (err).status, 1);
+    out = (err as { stdout: string }).stdout;
+    assert.equal((err as { status?: number }).status, 1);
   }
   assert.match(out, /FLAGGED\s+lib\/lazy\.js/);
   assert.match(out, /lazy-require/);
