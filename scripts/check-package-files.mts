@@ -5,8 +5,8 @@ const packed = JSON.parse(
     encoding: "utf8",
   }),
 );
-/** @type {string[]} */
-const files = packed[0]?.files?.map((/** @type {{ path: string }} */ file) => file.path) ?? [];
+
+const files: string[] = packed[0]?.files?.map((file: { path: string }) => file.path) ?? [];
 const tracked = new Set(
   execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean),
 );

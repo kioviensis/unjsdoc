@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fixtureSrc = path.join(repoRoot, "examples", "mini-repo");
-const binPath = path.join(repoRoot, "bin", "unjsdoc.mjs");
+const binPath = path.join(repoRoot, "bin", "unjsdoc.mts");
 
 /** @param {string[]} args @param {string} cwd @returns {string} */
 function runBin(args, cwd) {

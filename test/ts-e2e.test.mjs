@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const binPath = path.join(repoRoot, "bin", "unjsdoc.mjs");
+const binPath = path.join(repoRoot, "bin", "unjsdoc.mts");
 const tscPath = path.join(repoRoot, "node_modules", ".bin", "tsc");
 const esbuildPath = path.join(repoRoot, "node_modules", ".bin", "esbuild");
 

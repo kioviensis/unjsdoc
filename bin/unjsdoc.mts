@@ -17,18 +17,15 @@ already .mts and the transform reports no flags (or only allowed kinds).
 With --ts readiness also requires a clean strict baseline and a passing
 project-wide differential proof.`;
 
-/**
- * @typedef {{ write: boolean, ts: boolean, allowFlags: Set<string>, targets: string[] }} Mode
- */
+export type Mode = { write: boolean; ts: boolean; allowFlags: Set<string>; targets: string[] };
 
-/** @param {string[]} argv @returns {Mode} */
-function parseArgs(argv) {
-  const mode = /** @type {Mode} */ ({
+function parseArgs(argv: string[]): Mode {
+  const mode = {
     write: false,
     ts: false,
     allowFlags: new Set(),
     targets: [],
-  });
+  } as Mode;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--write") mode.write = true;
@@ -86,8 +83,9 @@ function main() {
       continue;
     }
     const sourceText = fs.readFileSync(target.file, "utf8");
-    /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
-    const resolveFrom = (spec) => resolveSpec(root, target.file, spec);
+
+    const resolveFrom: (spec: string) => import("../lib/plan.mts").ResolvedSpec = (spec) =>
+      resolveSpec(root, target.file, spec);
     const { newText, flags } = transformFile({
       filePath: target.file,
       sourceText,
@@ -109,8 +107,8 @@ function main() {
     }
     writes.push({ from: target.file, to: target.renameMap[target.file], newText });
   }
-  /** @type {Map<string, import("../lib/plan.mts").ConsumerRewrite[]>} */
-  const consumers = new Map();
+
+  const consumers: Map<string, import("../lib/plan.mts").ConsumerRewrite[]> = new Map();
   for (const rewrite of plan.consumerRewrites) {
     let list = consumers.get(rewrite.file);
     if (!list) {
@@ -164,13 +162,7 @@ function main() {
   console.log(`WROTE    ${writes.length} file(s) renamed to .mts, consumers and configs updated`);
 }
 
-/**
- * @param {string} root
- * @param {string[]} targets
- * @param {Set<string>} allowFlags
- * @param {boolean} write
- */
-function runTsMode(root, targets, allowFlags, write) {
+function runTsMode(root: string, targets: string[], allowFlags: Set<string>, write: boolean) {
   const plan = buildTsPlan(root, targets, allowFlags);
   if (plan.configErrors.length > 0) {
     for (const error of plan.configErrors) console.error(`CONFIG   ${error}`);
@@ -235,7 +227,7 @@ function runTsMode(root, targets, allowFlags, write) {
   try {
     applyTsWrites({ root, writes: plan.writes, configEdits: plan.configEdits });
   } catch (err) {
-    console.error(String(/** @type {Error} */ (err).message ?? err));
+    console.error(String((err as Error).message ?? err));
     process.exit(1);
   }
   console.log(`WROTE    ${plan.writes.length} file(s) renamed to .ts, tsconfig.json updated`);
