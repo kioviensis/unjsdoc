@@ -4,87 +4,73 @@ import path from "node:path";
 const REQUIRE_SITE_RE = /(?<![.\w$])require\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g;
 const REQUIRE_ANY_RE = /(?<![.\w$])require\s*\(/g;
 
-/**
- * @typedef {{ external: true, unresolved: false, file: null, spec: string }} ExternalSpec
- * @typedef {{ external: false, unresolved: true, file: null, spec: string }} UnresolvedSpec
- * @typedef {{ external: false, unresolved: false, file: string, spec: string }} ResolvedFileSpec
- */
+export type ExternalSpec = { external: true; unresolved: false; file: null; spec: string };
+export type UnresolvedSpec = { external: false; unresolved: true; file: null; spec: string };
+export type ResolvedFileSpec = { external: false; unresolved: false; file: string; spec: string };
 
-/**
- * Result of resolving a require specifier: an external package, an
- * in-repository file, or a specifier that resolves to nothing.
- * @typedef {ExternalSpec | UnresolvedSpec | ResolvedFileSpec} ResolvedSpec
- */
+/** Result of resolving a require specifier: an external package, an in-repository file, or a specifier that resolves to nothing. */
+export type ResolvedSpec = ExternalSpec | UnresolvedSpec | ResolvedFileSpec;
 
-/**
- * @typedef {object} RequireSite
- * @property {number} start
- * @property {number} end
- * @property {string} spec
- * @property {string} quote
- * @property {string} raw
- */
+export interface RequireSite {
+  start: number;
+  end: number;
+  spec: string;
+  quote: string;
+  raw: string;
+}
 
-/**
- * @typedef {object} Target
- * @property {string} file
- * @property {string[]} deps
- * @property {string[]} blockedBy
- * @property {string[]} unresolvedSpecs
- * @property {number} unresolvedCount
- * @property {Record<string, string>} renameMap
- */
+export interface Target {
+  file: string;
+  deps: string[];
+  blockedBy: string[];
+  unresolvedSpecs: string[];
+  unresolvedCount: number;
+  renameMap: Record<string, string>;
+}
 
-/**
- * @typedef {object} ConsumerRewrite
- * @property {string} file
- * @property {number} start
- * @property {number} end
- * @property {string} oldRaw
- * @property {string} newRaw
- * @property {string} spec
- * @property {string} newSpec
- */
+export interface ConsumerRewrite {
+  file: string;
+  start: number;
+  end: number;
+  oldRaw: string;
+  newRaw: string;
+  spec: string;
+  newSpec: string;
+}
 
-/**
- * @typedef {object} ConsumerFlag
- * @property {string} file
- * @property {string} kind
- * @property {number} count
- */
+export interface ConsumerFlag {
+  file: string;
+  kind: string;
+  count: number;
+}
 
-/**
- * @typedef {object} PackageJsonEdit
- * @property {string} key
- * @property {string} from
- * @property {string} to
- */
+export interface PackageJsonEdit {
+  key: string;
+  from: string;
+  to: string;
+}
 
-/**
- * @typedef {object} TsconfigEdit
- * @property {number} index
- * @property {string} from
- * @property {string} to
- */
+export interface TsconfigEdit {
+  index: number;
+  from: string;
+  to: string;
+}
 
-/**
- * @typedef {object} Plan
- * @property {string} root
- * @property {string[]} scope
- * @property {Target[]} targets
- * @property {Map<string, string>} renamedFiles
- * @property {ConsumerRewrite[]} consumerRewrites
- * @property {ConsumerFlag[]} consumerFlags
- * @property {PackageJsonEdit[]} packageJsonEdits
- * @property {TsconfigEdit[]} tsconfigEdits
- * @property {string[]} missing
- */
+export interface Plan {
+  root: string;
+  scope: string[];
+  targets: Target[];
+  renamedFiles: Map<string, string>;
+  consumerRewrites: ConsumerRewrite[];
+  consumerFlags: ConsumerFlag[];
+  packageJsonEdits: PackageJsonEdit[];
+  tsconfigEdits: TsconfigEdit[];
+  missing: string[];
+}
 
-/** @param {string} root @returns {string[]} */
-export function scopeFiles(root) {
-  const out = [];
-  /** @param {string} abs @param {boolean} recursive */
-  const walk = (abs, recursive) => {
+export function scopeFiles(root: string): string[] {
+  const out: string[] = [];
+  const walk = (abs: string, recursive: boolean) => {
     for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
       const full = path.join(abs, entry.name);
       if (entry.isDirectory()) {
@@ -112,11 +98,7 @@ export function scopeFiles(root) {
   return out;
 }
 
-/**
- * @param {string} text
- * @returns {{ sites: RequireSite[], unresolvedCount: number }}
- */
-export function requireSites(text) {
+export function requireSites(text: string): { sites: RequireSite[]; unresolvedCount: number } {
   const sites = [];
   let match;
   REQUIRE_SITE_RE.lastIndex = 0;
@@ -135,13 +117,7 @@ export function requireSites(text) {
   return { sites, unresolvedCount: rawCount - sites.length };
 }
 
-/**
- * @param {string} root
- * @param {string} fromFile
- * @param {string} spec
- * @returns {ResolvedSpec}
- */
-export function resolveSpec(root, fromFile, spec) {
+export function resolveSpec(root: string, fromFile: string, spec: string): ResolvedSpec {
   if (!spec.startsWith(".") && !spec.startsWith("/"))
     return { external: true, unresolved: false, file: null, spec };
   const base = spec.startsWith("/") ? spec : path.resolve(path.dirname(fromFile), spec);
@@ -164,8 +140,7 @@ export function resolveSpec(root, fromFile, spec) {
   return { external: false, unresolved: true, file: null, spec };
 }
 
-/** @param {string} root @param {string[]} targetArgs @returns {Plan} */
-export function buildPlan(root, targetArgs) {
+export function buildPlan(root: string, targetArgs: string[]): Plan {
   const scope = scopeFiles(root);
   const scopeSet = new Set(scope);
   const targets = [];
@@ -183,8 +158,9 @@ export function buildPlan(root, targetArgs) {
   }
   const uniqueTargets = [...new Set(targets)];
 
-  /** @param {string} file @returns {{ deps: string[], unresolvedSpecs: string[], unresolvedCount: number }} */
-  const depsOf = (file) => {
+  const depsOf = (
+    file: string,
+  ): { deps: string[]; unresolvedSpecs: string[]; unresolvedCount: number } => {
     const text = fs.readFileSync(file, "utf8");
     const { sites, unresolvedCount } = requireSites(text);
     const deps = [];
@@ -204,8 +180,8 @@ export function buildPlan(root, targetArgs) {
   const perTarget = uniqueTargets.map((file) => {
     const { deps, unresolvedSpecs, unresolvedCount } = depsOf(file);
     const blockedBy = deps.filter((dep) => dep.endsWith(".js"));
-    /** @type {Record<string, string>} */
-    const renameMap = {};
+
+    const renameMap: Record<string, string> = {};
     renameMap[file] = file.replace(/\.js$/, ".mts");
     return { file, deps, blockedBy, unresolvedSpecs, unresolvedCount, renameMap };
   });

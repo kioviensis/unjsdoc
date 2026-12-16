@@ -6,10 +6,10 @@ import path from "node:path";
 import { transformFile } from "../lib/transform.mjs";
 import { nodeTypeRoots } from "../lib/node-types.mts";
 
-/** @type {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} */
+/** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
 const externalOnly = (spec) => ({ external: true, unresolved: false, file: null, spec });
 
-/** @param {string} sourceText @param {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} [resolveSpec] */
+/** @param {string} sourceText @param {(spec: string) => import("../lib/plan.mts").ResolvedSpec} [resolveSpec] */
 const run = (sourceText, resolveSpec = externalOnly) =>
   transformFile({ filePath: "/x/fixture.js", sourceText, resolveSpec });
 
@@ -52,7 +52,7 @@ test("internal require becomes a named import from the migrated dependency", () 
 const { parse } = require("./leaf");
 module.exports = { parse };
 `;
-  /** @type {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} */
+  /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
   const resolveSpec = (spec) =>
     spec.startsWith(".")
       ? {
@@ -169,7 +169,7 @@ const MODE = Object.freeze({ a: "a" });
 
 module.exports = function broken() { return 1; };
 `;
-  /** @type {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} */
+  /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
   const resolveSpec = (spec) => {
     if (spec === "./package.json")
       return { external: false, unresolved: false, file: "/x/package.json", spec };
@@ -201,7 +201,7 @@ test("dependency that is still .js is flagged, not converted", () => {
 const { parse } = require("./leaf");
 module.exports = { parse };
 `;
-  /** @type {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} */
+  /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
   const resolveSpec = (spec) => ({ external: false, unresolved: false, file: "/x/leaf.js", spec });
   const { newText, flags } = run(input, resolveSpec);
   assert.ok(flags.some((f) => f.kind === "dependency-not-migrated"));

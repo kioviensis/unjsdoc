@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { buildPlan, resolveSpec } from "../lib/plan.mjs";
+import { buildPlan, resolveSpec } from "../lib/plan.mts";
 import { transformFile } from "../lib/transform.mjs";
 import { applyWrites } from "../lib/rename.mjs";
 import { buildTsPlan, applyTsWrites } from "../lib/ts-mode.mjs";
@@ -86,7 +86,7 @@ function main() {
       continue;
     }
     const sourceText = fs.readFileSync(target.file, "utf8");
-    /** @type {(spec: string) => import("../lib/plan.mjs").ResolvedSpec} */
+    /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
     const resolveFrom = (spec) => resolveSpec(root, target.file, spec);
     const { newText, flags } = transformFile({
       filePath: target.file,
@@ -109,7 +109,7 @@ function main() {
     }
     writes.push({ from: target.file, to: target.renameMap[target.file], newText });
   }
-  /** @type {Map<string, import("../lib/plan.mjs").ConsumerRewrite[]>} */
+  /** @type {Map<string, import("../lib/plan.mts").ConsumerRewrite[]>} */
   const consumers = new Map();
   for (const rewrite of plan.consumerRewrites) {
     let list = consumers.get(rewrite.file);

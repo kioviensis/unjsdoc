@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildPlan } from "../lib/plan.mjs";
+import { buildPlan } from "../lib/plan.mts";
 
 /** @returns {string} */
 function makeMiniRepo() {
