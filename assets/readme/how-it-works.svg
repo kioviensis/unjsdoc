@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="400" viewBox="0 0 1200 400"
+     role="img" aria-labelledby="flowTitle flowDesc">
+  <title id="flowTitle">How an unjsdoc batch runs</title>
+  <desc id="flowDesc">Three stages: plan scopes lib, scripts, and test and orders the require graph bottom-up; transform inlines JSDoc types and converts CommonJS to ESM; probe type-checks the output with strict tsc. On a strictness match the file is written with git mv and consumers are rewritten; residue is reported as a flag and blocks the batch.</desc>
+
+  <defs>
+    <marker id="flowArrow" viewBox="0 0 10 10" refX="8" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#6E6A63"/>
+    </marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="1199" height="399" fill="#FBFAF7" stroke="#DCD8D0" stroke-width="1"/>
+
+  <g id="stages">
+    <g id="stage-plan">
+      <rect x="64" y="64" width="292" height="152" fill="none" stroke="#DCD8D0" stroke-width="1"/>
+      <text x="88" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="21" font-weight="700" fill="#16130F">plan</text>
+      <line x1="88" y1="120" x2="332" y2="120" stroke="#DCD8D0" stroke-width="1"/>
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+         font-size="18" fill="#3F3B35">
+        <text x="88" y="152">Scope lib/, scripts/,</text>
+        <text x="88" y="176">test/ for candidates.</text>
+        <text x="88" y="200">Order it bottom-up.</text>
+      </g>
+    </g>
+
+    <g id="stage-transform">
+      <rect x="454" y="64" width="292" height="152" fill="none" stroke="#DCD8D0" stroke-width="1"/>
+      <text x="478" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="21" font-weight="700" fill="#16130F">transform</text>
+      <line x1="478" y1="120" x2="722" y2="120" stroke="#DCD8D0" stroke-width="1"/>
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+         font-size="18" fill="#3F3B35">
+        <text x="478" y="152">Inline JSDoc types</text>
+        <text x="478" y="176">into TypeScript syntax.</text>
+        <text x="478" y="200">CommonJS becomes ESM.</text>
+      </g>
+    </g>
+
+    <g id="stage-probe">
+      <rect x="844" y="64" width="292" height="152" fill="none" stroke="#DCD8D0" stroke-width="1"/>
+      <text x="868" y="104" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="21" font-weight="700" fill="#16130F">probe</text>
+      <line x1="868" y1="120" x2="1112" y2="120" stroke="#DCD8D0" stroke-width="1"/>
+      <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+         font-size="18" fill="#3F3B35">
+        <text x="868" y="152">Type-check the output</text>
+        <text x="868" y="176">with strict tsc.</text>
+        <text x="868" y="200">Match the input strictness.</text>
+      </g>
+    </g>
+
+    <line x1="364" y1="140" x2="444" y2="140" stroke="#6E6A63" stroke-width="1.5" marker-end="url(#flowArrow)"/>
+    <line x1="754" y1="140" x2="834" y2="140" stroke="#6E6A63" stroke-width="1.5" marker-end="url(#flowArrow)"/>
+  </g>
+
+  <g id="branch" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+     font-size="14" fill="#6E6A63">
+    <path d="M 990 216 V 244 H 324 V 266" fill="none" stroke="#6E6A63" stroke-width="1.5" marker-end="url(#flowArrow)"/>
+    <path d="M 990 216 V 244 H 876 V 266" fill="none" stroke="#6E6A63" stroke-width="1.5" marker-end="url(#flowArrow)"/>
+    <text x="500" y="236">as strict as input</text>
+    <text x="884" y="236">residue</text>
+  </g>
+
+  <g id="outcomes">
+    <g id="outcome-ready">
+      <rect x="64" y="272" width="520" height="88" fill="none" stroke="#DCD8D0" stroke-width="1"/>
+      <rect x="64" y="272" width="3" height="88" fill="#2E7D46"/>
+      <text x="92" y="308" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="19" font-weight="700" fill="#2E7D46">READY</text>
+      <text x="92" y="342" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+            font-size="18" fill="#3F3B35">git mv to .mts, rewrite consumers.</text>
+    </g>
+
+    <g id="outcome-flagged">
+      <rect x="616" y="272" width="520" height="88" fill="none" stroke="#DCD8D0" stroke-width="1"/>
+      <rect x="616" y="272" width="3" height="88" fill="#B3533C"/>
+      <text x="644" y="308" font-family="ui-monospace, SFMono-Regular, Menlo, monospace"
+            font-size="19" font-weight="700" fill="#B3533C">FLAGGED</text>
+      <text x="644" y="342" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif"
+            font-size="18" fill="#3F3B35">Reported as a flag; batch blocked.</text>
+    </g>
+  </g>
+</svg>

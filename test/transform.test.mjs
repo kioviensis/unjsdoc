@@ -151,7 +151,7 @@ module.exports = { build };
   );
 });
 
-test("flag ledger: lazy require, require.resolve, computed require, json require, enum, non-literal exports", () => {
+test("flags: lazy require, require.resolve, computed require, json require, enum, non-literal exports", () => {
   const input = `// @ts-check
 "use strict";
 const fs = require("node:fs");

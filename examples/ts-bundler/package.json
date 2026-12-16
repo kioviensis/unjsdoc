@@ -1,0 +1,8 @@
+{
+  "name": "ts-bundler",
+  "private": true,
+  "scripts": {
+    "verify": "esbuild src/consumer.js --bundle --format=cjs --outfile=out.cjs && node out.cjs",
+    "probe": "node src/leaf.js"
+  }
+}

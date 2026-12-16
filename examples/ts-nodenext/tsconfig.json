@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "module": "nodenext",
+    "types": ["node"]
+  },
+  "include": [
+    "src/leaf.js",
+    "src/utils/index.js",
+    "src/mid.js",
+    "src/entry.js",
+    "src/legacy/legacy.js"
+  ]
+}
