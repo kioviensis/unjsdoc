@@ -1,16 +1,21 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import type { ConsumerRewrite, PackageJsonEdit, TsconfigEdit } from "./plan.mts";
 
-/**
- * @param {object} options
- * @param {string} options.root
- * @param {{ from: string, to: string, newText: string }[]} options.writes
- * @param {import("./plan.mts").ConsumerRewrite[]} options.consumerRewrites
- * @param {import("./plan.mts").PackageJsonEdit[]} options.packageJsonEdits
- * @param {import("./plan.mts").TsconfigEdit[]} options.tsconfigEdits
- */
-export function applyWrites({ root, writes, consumerRewrites, packageJsonEdits, tsconfigEdits }) {
+export function applyWrites({
+  root,
+  writes,
+  consumerRewrites,
+  packageJsonEdits,
+  tsconfigEdits,
+}: {
+  root: string;
+  writes: { from: string; to: string; newText: string }[];
+  consumerRewrites: ConsumerRewrite[];
+  packageJsonEdits: PackageJsonEdit[];
+  tsconfigEdits: TsconfigEdit[];
+}) {
   for (const write of writes) {
     execFileSync("git", ["mv", write.from, write.to], {
       cwd: root,
@@ -20,8 +25,7 @@ export function applyWrites({ root, writes, consumerRewrites, packageJsonEdits, 
   for (const write of writes) {
     fs.writeFileSync(write.to, write.newText);
   }
-  /** @type {Map<string, import("./plan.mts").ConsumerRewrite[]>} */
-  const byFile = new Map();
+  const byFile = new Map<string, ConsumerRewrite[]>();
   for (const rewrite of consumerRewrites) {
     let list = byFile.get(rewrite.file);
     if (!list) {
