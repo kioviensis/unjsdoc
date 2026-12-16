@@ -15,6 +15,7 @@ Every probe below ran on one machine before the tool was built: Node v22.23.3, T
 | JSDoc `@param`/`@type` inside `.ts`/`.mts` | TS7 ignores them (TS7006 implicit-any) | No JSDoc fallback: every type must inline into syntax |
 | `import`/`export` syntax in a `.ts` file, package `type: commonjs` | runtime fails: "Failed to load the ES module" | ESM-syntax `.ts` is dead in a CommonJS package |
 | `.mts` file, same package | always ESM; runtime OK | `.mts` is the only strippable, typed, phased option |
+| `.mts` file inside `node_modules` | Node refuses to execute it | published output must be type-stripped to plain `.mjs` at pack time |
 | CJS `.js` doing `require("./x.mts")` | runtime OK (require-of-ESM unflagged); TS7 under `module: nodenext` types it fully (TS2554 canary) | Consumers may stay `.js` during phasing |
 | `node --test` on `.mts` | passes | Test files migrate like any other |
 | c8 coverage on `.mts` | runs, but default include patterns miss `.mts` | Batch-0 config item (see RUNBOOK) |

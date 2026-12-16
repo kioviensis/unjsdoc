@@ -48,8 +48,13 @@ Same procedure. Extra care: files spawned by check scripts — check lists that 
 
 1. Manual sweep of doc references (the report's accumulated list).
 2. Remove the tool from devDependencies — the campaign is complete and this runbook is the record.
-3. Full check + CI green.
-4. Optional v2 decision, separate approval: already-ESM subtrees (`.mjs`, own tsconfig) — a strictness campaign first, then renames; the tool's import/export rules do not apply (already ESM), only the typing rules do.
+3. Publishing, when the package ships a `bin` or is consumed from `node_modules`: Node refuses to execute `.mts` files inside `node_modules`, so the published output must be type-stripped to plain `.mjs`.
+   - Build step: strip the sources into `dist/` with `stripTypeScriptTypes` from `node:module` and rewrite intra-package specifiers; run it from `prepack` so `npm pack` always builds first.
+   - Point `bin` and `exports` at `dist/`, and keep `engines` at what the stripped output needs, Node >= 20 here.
+   - The source tree itself needs Node >= 22.18 to run `.mts` directly; state both requirements in the README.
+   - CI: build and test on the newer Node, and add an artifact job on the oldest supported Node that installs the tarball and runs the CLI against a fixture.
+4. Full check + CI green.
+5. Optional v2 decision, separate approval: already-ESM subtrees (`.mjs`, own tsconfig) — a strictness campaign first, then renames; the tool's import/export rules do not apply (already ESM), only the typing rules do.
 
 ## Rollback
 
