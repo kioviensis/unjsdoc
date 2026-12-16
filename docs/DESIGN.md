@@ -68,19 +68,19 @@ Root CommonJS project only: `lib/`, `scripts/`, `test/`, plus config-file refere
 ## Tool layout
 
 ```
-bin/unjsdoc.mjs     CLI; owns the plan report, summary, and flag report
-lib/plan.mjs        require-DAG levels, rename map, rewrite plan
-lib/transform.mjs   shared JSDoc → TS syntax transform; the .mts strictness probe
-lib/ts-mode.mjs     --ts planner, project-wide differential proof, writes
-lib/rename.mjs      git mv + write transformed content
-lib/node-types.mjs  locate the shipped @types/node for the probe
-test/*.test.mjs     rule fixtures, differential checks, end-to-end fixtures
+bin/unjsdoc.mts     CLI; owns the plan report, summary, and flag report
+lib/plan.mts        require-DAG levels, rename map, rewrite plan
+lib/transform.mts   shared JSDoc → TS syntax transform; the .mts strictness probe
+lib/ts-mode.mts     --ts planner, project-wide differential proof, writes
+lib/rename.mts      git mv + write transformed content
+lib/node-types.mts  locate the shipped @types/node for the probe
+test/*.test.mts     rule fixtures, differential checks, end-to-end fixtures
 docs/DESIGN.md docs/RUNBOOK.md
 ```
 
 Why ts-morph and a pinned `typescript@^5`: ts-morph needs the JavaScript compiler API (`ts.createSourceFile`). The TypeScript 7 native (Go) compiler ships no JavaScript compiler API, so the tool always parses and type-checks with its own tsc 5 — a direct dependency, never whatever TypeScript the target project pins. The target project's own tsc stays the sole typecheck authority for its checks; the tool's TS5 never touches them.
 
-The tool's own files are `.mjs` (ESM) — it never converts itself.
+The tool's own files are `.mts` (typed ESM): Node runs them directly through type stripping, so the tool ships the same shape it produces.
 
 ## CLI
 

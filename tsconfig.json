@@ -1,7 +1,5 @@
 {
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
     "strict": true,
     "noEmit": true,
     "module": "nodenext",
@@ -12,14 +10,5 @@
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true
   },
-  "include": [
-    "bin/**/*.mjs",
-    "bin/**/*.mts",
-    "lib/**/*.mjs",
-    "lib/**/*.mts",
-    "scripts/**/*.mjs",
-    "scripts/**/*.mts",
-    "test/**/*.mjs",
-    "test/**/*.mts"
-  ]
+  "include": ["bin/**/*.mts", "lib/**/*.mts", "scripts/**/*.mts", "test/**/*.mts"]
 }

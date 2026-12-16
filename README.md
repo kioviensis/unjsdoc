@@ -7,6 +7,8 @@
 
 `unjsdoc` converts JSDoc-typed CommonJS `.js` files into typed ESM `.mts` files, bottom-up through the require graph: a file is converted only after everything it requires is already converted, so the files that are not yet migrated stay fully type-checked against the files that are. The `--ts` mode converts the same input into typed ESM `.ts` files for repositories whose sources never run on bare Node.
 
+Requires Node `>= 22.18`: the published sources are `.mts`, run through Node's built-in type stripping — no build step, no bundler.
+
 **It refuses what it cannot prove. That is the feature.** A pattern that cannot be converted without changing behavior is reported as a flag and blocks the batch instead of being guessed at.
 
 ## Before / after
@@ -240,13 +242,13 @@ The closest tool is [ts-migrate](https://github.com/airbnb/ts-migrate). It has b
 
 ```sh
 npm install
-npm run typecheck     # tsc --noEmit, strict checkJs over the tool's own sources
+npm run typecheck     # tsc --noEmit, strict, over the tool's own sources
 npm run lint          # eslint
 npm run format:check  # prettier --check
 npm test              # node --test: rule fixtures, differential checks, e2e fixture
 ```
 
-The tool's own sources are JSDoc-typed `.mjs` files under the same strict `checkJs` regime the tool demands of its input.
+The tool's own sources are typed `.mts` files, run directly through Node's type stripping — the same zero-build shape the tool's default output produces.
 
 ## License
 

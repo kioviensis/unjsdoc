@@ -1,6 +1,6 @@
 {
   "name": "unjsdoc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Promote JSDoc types to real TypeScript — with proof that nothing was lost. A bottom-up codemod that converts JSDoc-typed CommonJS .js files into typed ESM .mts files.",
   "type": "module",
   "bin": {
@@ -24,7 +24,7 @@
     "cjs"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18"
   },
   "scripts": {
     "test": "node --test \"test/*.test.mts\"",
