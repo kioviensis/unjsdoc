@@ -4,7 +4,7 @@ import path from "node:path";
 import { buildPlan, resolveSpec } from "../lib/plan.mts";
 import { transformFile } from "../lib/transform.mts";
 import { applyWrites } from "../lib/rename.mts";
-import { buildTsPlan, applyTsWrites } from "../lib/ts-mode.mjs";
+import { buildTsPlan, applyTsWrites } from "../lib/ts-mode.mts";
 
 const USAGE = `Usage: unjsdoc [--plan] [--write] [--ts] [--allow-flags kind1,kind2] <paths...>
 

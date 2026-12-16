@@ -4,74 +4,66 @@ import { execFileSync } from "node:child_process";
 import ts from "typescript";
 import { transformSyntaxCore } from "./transform.mts";
 
-/**
- * @typedef {import("./transform.mts").Flag} Flag
- */
+export type Flag = import("./transform.mts").Flag;
 
-/**
- * @typedef {object} TsDiag
- * @property {string} file
- * @property {number} line
- * @property {number} col
- * @property {number} code
- * @property {string} message
- * @property {string} key
- */
+export interface TsDiag {
+  file: string;
+  line: number;
+  col: number;
+  code: number;
+  message: string;
+  key: string;
+}
 
-/**
- * @typedef {object} TsModeTarget
- * @property {string} file
- * @property {string} to
- * @property {string} status "ready" | "ready-starred" | "blocked" | "flagged"
- * @property {string[]} blockedBy
- * @property {Flag[]} flags
- * @property {string[]} allowedKinds
- * @property {string} [newText]
- */
+export interface TsModeTarget {
+  file: string;
+  to: string;
+  /** "ready" | "ready-starred" | "blocked" | "flagged" */
+  status: string;
+  blockedBy: string[];
+  flags: Flag[];
+  allowedKinds: string[];
+  newText?: string;
+}
 
-/**
- * @typedef {object} TsConsumerFlag
- * @property {string} file
- * @property {string} kind
- * @property {number} count
- * @property {string} [detail]
- */
+export interface TsConsumerFlag {
+  file: string;
+  kind: string;
+  count: number;
+  detail?: string;
+}
 
-/**
- * @typedef {object} TsScriptFlag
- * @property {string} key
- * @property {string} reference
- */
+export interface TsScriptFlag {
+  key: string;
+  reference: string;
+}
 
-/**
- * @typedef {object} TsConfigEdit
- * @property {number} start
- * @property {number} end
- * @property {string} from
- * @property {string} to
- */
+export interface TsConfigEdit {
+  start: number;
+  end: number;
+  from: string;
+  to: string;
+}
 
-/**
- * @typedef {object} TsWrite
- * @property {string} from
- * @property {string} to
- * @property {string} newText
- */
+export interface TsWrite {
+  from: string;
+  to: string;
+  newText: string;
+}
 
-/**
- * @typedef {object} TsPlan
- * @property {string} root
- * @property {"bundler" | "nodenext" | null} mode
- * @property {string} moduleInfo
- * @property {TsModeTarget[]} targets
- * @property {TsConsumerFlag[]} consumerFlags
- * @property {TsScriptFlag[]} scriptFlags
- * @property {TsConfigEdit[]} configEdits
- * @property {TsWrite[]} writes
- * @property {TsDiag[]} baselineDiagnostics
- * @property {string[]} configErrors
- * @property {string[]} missing
- */
+export interface TsPlan {
+  root: string;
+  mode: "bundler" | "nodenext" | null;
+  moduleInfo: string;
+  targets: TsModeTarget[];
+  consumerFlags: TsConsumerFlag[];
+  scriptFlags: TsScriptFlag[];
+  configEdits: TsConfigEdit[];
+  writes: TsWrite[];
+  baselineDiagnostics: TsDiag[];
+  configErrors: string[];
+  missing: string[];
+}
 
 const HARD_FLAG_KINDS = new Set([
   "destination-exists",
@@ -84,10 +76,8 @@ const AMBIGUOUS_SIBLING_EXTS = new Set([".tsx", ".jsx", ".mjs", ".cjs", ".json",
 
 /**
  * Same-stem siblings a bundler may load for an extensionless specifier, so the rename can change which module wins resolution.
- * @param {string} file
- * @returns {string[]}
  */
-function ambiguousSiblings(file) {
+function ambiguousSiblings(file: string): string[] {
   const dir = path.dirname(file);
   const stem = path.basename(file, ".js");
   const out = [];
@@ -100,13 +90,11 @@ function ambiguousSiblings(file) {
   return out.sort();
 }
 
-/** @param {string} root @param {string} abs @returns {string} */
-function relPath(root, abs) {
+function relPath(root: string, abs: string): string {
   return path.relative(root, abs).split(path.sep).join("/");
 }
 
-/** @param {ts.Diagnostic} diag @param {string} root @returns {string} */
-function formatDiagnostic(diag, root) {
+function formatDiagnostic(diag: ts.Diagnostic, root: string): string {
   if (diag.file) {
     const pos = diag.file.getLineAndCharacterOfPosition(diag.start ?? 0);
     return `${relPath(root, diag.file.fileName)}:${pos.line + 1}:${pos.character + 1} TS${diag.code} ${ts.flattenDiagnosticMessageText(diag.messageText, " ")}`;
@@ -114,25 +102,18 @@ function formatDiagnostic(diag, root) {
   return `tsconfig.json TS${diag.code} ${ts.flattenDiagnosticMessageText(diag.messageText, " ")}`;
 }
 
-/**
- * @param {string} root
- * @param {ts.CompilerOptions} options
- */
-function makeResolver(root, options) {
-  /** @type {ts.ModuleResolutionHost} */
-  const host = {
+function makeResolver(root: string, options: ts.CompilerOptions) {
+  const host: ts.ModuleResolutionHost = {
     fileExists: (file) => fs.existsSync(file) && fs.statSync(file).isFile(),
     readFile: (file) =>
       fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, "utf8") : undefined,
     directoryExists: (dir) => fs.existsSync(dir) && fs.statSync(dir).isDirectory(),
     getCurrentDirectory: () => root,
   };
-  /**
-   * @param {string} fromFile
-   * @param {string} spec
-   * @returns {{ external: boolean, unresolved: boolean, file: string | null, alias: boolean }}
-   */
-  const resolve = (fromFile, spec) => {
+  const resolve = (
+    fromFile: string,
+    spec: string,
+  ): { external: boolean; unresolved: boolean; file: string | null; alias: boolean } => {
     const result = ts.resolveModuleName(spec, fromFile, options, host);
     const resolvedFile = result.resolvedModule?.resolvedFileName ?? null;
     if (!resolvedFile) {
@@ -150,17 +131,11 @@ function makeResolver(root, options) {
   return { resolve };
 }
 
-/**
- * @param {string} file
- * @param {string} text
- * @returns {{ spec: string, start: number }[]}
- */
-function requireSpecs(file, text) {
+function requireSpecs(file: string, text: string): { spec: string; start: number }[] {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  /** @type {{ spec: string, start: number }[]} */
-  const out = [];
-  /** @param {ts.Node} node */
-  const visit = (node) => {
+
+  const out: { spec: string; start: number }[] = [];
+  const visit = (node: ts.Node) => {
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -175,12 +150,7 @@ function requireSpecs(file, text) {
   return out;
 }
 
-/**
- * @param {string} file
- * @param {string} text
- * @returns {{ spec: string, kind: "require" | "import" }[]}
- */
-function runtimeSpecs(file, text) {
+function runtimeSpecs(file: string, text: string): { spec: string; kind: "require" | "import" }[] {
   const kind = file.endsWith(".ts")
     ? ts.ScriptKind.TS
     : file.endsWith(".tsx")
@@ -189,10 +159,9 @@ function runtimeSpecs(file, text) {
         ? ts.ScriptKind.JSX
         : ts.ScriptKind.JS;
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-  /** @type {{ spec: string, kind: "require" | "import" }[]} */
-  const out = [];
-  /** @param {ts.Node} node */
-  const visit = (node) => {
+
+  const out: { spec: string; kind: "require" | "import" }[] = [];
+  const visit = (node: ts.Node) => {
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -215,37 +184,31 @@ function runtimeSpecs(file, text) {
   return out;
 }
 
-/** @param {string} text @returns {boolean} */
-function isEsmSyntax(text) {
+function isEsmSyntax(text: string): boolean {
   const sf = ts.createSourceFile("f.js", text, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   return ts.isExternalModule(sf);
 }
 
 const NOCHECK_RE = /^\s*(?:\/\/|\/\*\*)[ \t]*@ts-nocheck\b/m;
 
-/** @param {string} text @returns {boolean} */
-function hasNocheck(text) {
+function hasNocheck(text: string): boolean {
   return NOCHECK_RE.test(text);
 }
 
-/** @param {string} fromFile @param {string} resolvedFile @returns {string} */
-function relSpecFrom(fromFile, resolvedFile) {
+function relSpecFrom(fromFile: string, resolvedFile: string): string {
   const rel = path.relative(path.dirname(fromFile), resolvedFile).split(path.sep).join("/");
   return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
-/** @param {string} fromFile @param {string} resolvedFile @returns {string} */
-function bundlerSpec(fromFile, resolvedFile) {
+function bundlerSpec(fromFile: string, resolvedFile: string): string {
   return relSpecFrom(fromFile, resolvedFile).replace(/\.(?:ts|tsx|d\.ts|js|jsx|mjs|cjs)$/, "");
 }
 
-/** @param {string} fromFile @param {string} resolvedFile @returns {string} */
-function nodenextSpec(fromFile, resolvedFile) {
+function nodenextSpec(fromFile: string, resolvedFile: string): string {
   return relSpecFrom(fromFile, resolvedFile).replace(/\.(?:ts|tsx)$/, ".js");
 }
 
-/** @param {string} abs @returns {RegExp} */
-function pathToRegExp(abs) {
+function pathToRegExp(abs: string): RegExp {
   const escaped = abs.replace(/[.+^${}()|[\]\\]/g, (ch) => `\\${ch}`);
   let out = "";
   let i = 0;
@@ -269,12 +232,7 @@ function pathToRegExp(abs) {
   return new RegExp(`^${out}$`);
 }
 
-/**
- * @param {string} pattern
- * @param {string} root
- * @returns {RegExp}
- */
-function includeMatcher(pattern, root) {
+function includeMatcher(pattern: string, root: string): RegExp {
   const abs = path.isAbsolute(pattern) ? pattern : path.join(root, pattern);
   if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
     return new RegExp(`^${abs.replace(/[.+^${}()|[\]\\]/g, "\\$&")}/.+$`);
@@ -282,19 +240,19 @@ function includeMatcher(pattern, root) {
   return pathToRegExp(abs);
 }
 
-/**
- * @param {string} root
- * @returns {{ text: string, parsed: ts.ParsedCommandLine | null, errors: string[] }}
- */
-function parseConfigReal(root) {
+function parseConfigReal(root: string): {
+  text: string;
+  parsed: ts.ParsedCommandLine | null;
+  errors: string[];
+} {
   const configPath = path.join(root, "tsconfig.json");
   if (!fs.existsSync(configPath))
     return { text: "", parsed: null, errors: ["tsconfig.json not found"] };
   const text = fs.readFileSync(configPath, "utf8");
-  /** @type {string[]} */
-  const errors = [];
-  /** @type {ts.ParseConfigFileHost} */
-  const host = {
+
+  const errors: string[] = [];
+
+  const host: ts.ParseConfigFileHost = {
     useCaseSensitiveFileNames: true,
     readDirectory: (dir, extensions, excludes, includes, depth) =>
       ts.sys.readDirectory(dir, extensions, excludes, includes, depth),
@@ -314,15 +272,13 @@ function parseConfigReal(root) {
   return { text, parsed, errors };
 }
 
-/**
- * @param {string} root
- * @param {ts.ParsedCommandLine} parsed
- * @returns {{ mode: "bundler" | "nodenext" | null, moduleInfo: string, errors: string[] }}
- */
-function validateProject(root, parsed) {
+function validateProject(
+  root: string,
+  parsed: ts.ParsedCommandLine,
+): { mode: "bundler" | "nodenext" | null; moduleInfo: string; errors: string[] } {
   const options = parsed.options;
-  /** @type {string[]} */
-  const errors = [];
+
+  const errors: string[] = [];
   if (parsed.fileNames.length === 0) errors.push("tsconfig.json includes no source files");
   if (options.allowJs !== true) errors.push("allowJs must be enabled in tsconfig.json");
   if (options.checkJs !== true) errors.push("checkJs must be enabled in tsconfig.json");
@@ -333,8 +289,8 @@ function validateProject(root, parsed) {
   const moduleKind = options.module;
   const resolution = options.moduleResolution;
   const moduleInfo = `module=${moduleKind ? ts.ModuleKind[moduleKind] : "default"} moduleResolution=${resolution ? ts.ModuleResolutionKind[resolution] : "default"}`;
-  /** @type {"bundler" | "nodenext" | null} */
-  let mode = null;
+
+  let mode: "bundler" | "nodenext" | null = null;
   if (
     resolution === ts.ModuleResolutionKind.Bundler &&
     (moduleKind === ts.ModuleKind.ESNext ||
@@ -355,12 +311,7 @@ function validateProject(root, parsed) {
   return { mode, moduleInfo, errors };
 }
 
-/**
- * @param {string} dir
- * @param {string} root
- * @returns {"module" | "commonjs" | null}
- */
-function nearestPkgType(dir, root) {
+function nearestPkgType(dir: string, root: string): "module" | "commonjs" | null {
   let current = dir;
   for (;;) {
     const pkg = path.join(current, "package.json");
@@ -373,14 +324,8 @@ function nearestPkgType(dir, root) {
   }
 }
 
-/**
- * @param {ts.Program} program
- * @param {string} root
- * @returns {TsDiag[]}
- */
-function collectErrors(program, root) {
-  /** @type {TsDiag[]} */
-  const out = [];
+function collectErrors(program: ts.Program, root: string): TsDiag[] {
+  const out: TsDiag[] = [];
   for (const diag of ts.getPreEmitDiagnostics(program)) {
     if (diag.category !== ts.DiagnosticCategory.Error) continue;
     const file = diag.file?.fileName ?? "";
@@ -397,30 +342,23 @@ function collectErrors(program, root) {
   return out;
 }
 
-/**
- * @param {string} root
- * @param {ts.ParsedCommandLine} parsed
- * @returns {TsDiag[]}
- */
-function compileBaseline(root, parsed) {
+function compileBaseline(root: string, parsed: ts.ParsedCommandLine): TsDiag[] {
   const options = { ...parsed.options, noEmit: true, noCheck: false };
   const program = ts.createProgram({ rootNames: parsed.fileNames, options });
   return collectErrors(program, root);
 }
 
-/**
- * @param {string} root
- * @param {string} editedText
- * @param {Map<string, string>} overlay
- * @param {Set<string>} removed
- * @returns {{ fileNames: string[], diags: TsDiag[] }}
- */
-function compileProposed(root, editedText, overlay, removed) {
+function compileProposed(
+  root: string,
+  editedText: string,
+  overlay: Map<string, string>,
+  removed: Set<string>,
+): { fileNames: string[]; diags: TsDiag[] } {
   const configPath = path.join(root, "tsconfig.json");
-  /** @type {string[]} */
-  const errors = [];
-  /** @type {ts.ParseConfigFileHost} */
-  const configHost = {
+
+  const errors: string[] = [];
+
+  const configHost: ts.ParseConfigFileHost = {
     useCaseSensitiveFileNames: true,
     readDirectory: (dir, extensions, excludes, includes, depth) => {
       const real = ts.sys.readDirectory(dir, extensions, excludes, includes, depth);
@@ -454,8 +392,8 @@ function compileProposed(root, editedText, overlay, removed) {
   if (!reparsed) return { fileNames: [], diags: errors.map(toTsDiag) };
   const options = { ...reparsed.options, noEmit: true, noCheck: false };
   const baseHost = ts.createCompilerHost(options, false);
-  /** @type {ts.CompilerHost} */
-  const host = {
+
+  const host: ts.CompilerHost = {
     getSourceFile: (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
       const text = overlay.get(fileName);
       if (text !== undefined)
@@ -494,17 +432,11 @@ function compileProposed(root, editedText, overlay, removed) {
   return { fileNames: reparsed.fileNames, diags };
 }
 
-/** @param {string} message @returns {TsDiag} */
-function toTsDiag(message) {
+function toTsDiag(message: string): TsDiag {
   return { file: "tsconfig.json", line: 0, col: 0, code: 0, message, key: `config|0|${message}` };
 }
 
-/**
- * @param {string} configText
- * @param {TsConfigEdit[]} edits
- * @returns {string}
- */
-function applyTextEdits(configText, edits) {
+function applyTextEdits(configText: string, edits: TsConfigEdit[]): string {
   let out = configText;
   for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
     out = out.slice(0, edit.start) + JSON.stringify(edit.to) + out.slice(edit.end);
@@ -514,16 +446,12 @@ function applyTextEdits(configText, edits) {
 
 /**
  * Entries from include or files that exactly name fromRel, spelled with or without a leading "./" or as an absolute path.
- * @param {string} root
- * @param {string} configText
- * @param {string} fromRel
- * @returns {TsConfigEdit[]}
  */
-function configEditsFor(root, configText, fromRel) {
+function configEditsFor(root: string, configText: string, fromRel: string): TsConfigEdit[] {
   const configPath = path.join(root, "tsconfig.json");
   const sf = ts.parseJsonText(configPath, configText);
-  /** @type {TsConfigEdit[]} */
-  const edits = [];
+
+  const edits: TsConfigEdit[] = [];
   for (const stmt of sf.statements) {
     const obj = stmt.expression;
     if (!ts.isObjectLiteralExpression(obj)) continue;
@@ -552,19 +480,19 @@ function configEditsFor(root, configText, fromRel) {
 
 /**
  * Entries that still match toRel once entries naming fromRel exactly are rewritten to the .ts spelling.
- * @param {string} root
- * @param {string} configText
- * @param {string} fromRel
- * @param {string} toRel
- * @returns {string[]}
  */
-function entriesCoveringTo(root, configText, fromRel, toRel) {
+function entriesCoveringTo(
+  root: string,
+  configText: string,
+  fromRel: string,
+  toRel: string,
+): string[] {
   const edits = configEditsFor(root, configText, fromRel);
   const editedByStart = new Map(edits.map((e) => [e.start, e.to]));
   const configPath = path.join(root, "tsconfig.json");
   const sf = ts.parseJsonText(configPath, configText);
-  /** @type {string[]} */
-  const out = [];
+
+  const out: string[] = [];
   for (const stmt of sf.statements) {
     const obj = stmt.expression;
     if (!ts.isObjectLiteralExpression(obj)) continue;
@@ -585,16 +513,12 @@ function entriesCoveringTo(root, configText, fromRel, toRel) {
 
 /**
  * Entries from include or files that match the given repo-relative path.
- * @param {string} root
- * @param {string} configText
- * @param {string} rel
- * @returns {string[]}
  */
-function entriesMatchingRel(root, configText, rel) {
+function entriesMatchingRel(root: string, configText: string, rel: string): string[] {
   const configPath = path.join(root, "tsconfig.json");
   const sf = ts.parseJsonText(configPath, configText);
-  /** @type {string[]} */
-  const out = [];
+
+  const out: string[] = [];
   for (const stmt of sf.statements) {
     const obj = stmt.expression;
     if (!ts.isObjectLiteralExpression(obj)) continue;
@@ -612,31 +536,19 @@ function entriesMatchingRel(root, configText, rel) {
   return out;
 }
 
-/** @param {string} detail @returns {string} */
-function trunc(detail) {
+function trunc(detail: string): string {
   return detail.length > 90 ? `${detail.slice(0, 87)}...` : detail;
 }
 
-/**
- * @param {TsModeTarget} target
- * @param {Flag} flag
- */
-function addFlag(target, flag) {
+function addFlag(target: TsModeTarget, flag: Flag) {
   const dup = target.flags.some(
     (f) => f.kind === flag.kind && (f.detail ?? "") === (flag.detail ?? ""),
   );
   if (!dup) target.flags.push(flag);
 }
 
-/**
- * @param {string} root
- * @param {string[]} targetArgs
- * @param {Set<string>} allowFlags
- * @returns {TsPlan}
- */
-export function buildTsPlan(root, targetArgs, allowFlags) {
-  /** @type {TsPlan} */
-  const plan = {
+export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<string>): TsPlan {
+  const plan: TsPlan = {
     root,
     mode: null,
     moduleInfo: "",
@@ -668,11 +580,11 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
     (f) => f.endsWith(".js") && !f.includes(`${path.sep}node_modules${path.sep}`),
   );
   const resolver = makeResolver(root, parsed.options);
-  /** @type {(fromFile: string, resolvedFile: string) => string} */
-  const formatInternalSpec = plan.mode === "bundler" ? bundlerSpec : nodenextSpec;
 
-  /** @type {TsModeTarget[]} */
-  const targets = [];
+  const formatInternalSpec: (fromFile: string, resolvedFile: string) => string =
+    plan.mode === "bundler" ? bundlerSpec : nodenextSpec;
+
+  const targets: TsModeTarget[] = [];
   const targetFiles = new Set();
   for (const arg of targetArgs) {
     const abs = path.resolve(root, arg);
@@ -682,14 +594,14 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
     }
     if (fs.statSync(abs).isFile()) {
       if (!candidates.includes(abs)) {
-        const target = /** @type {TsModeTarget} */ ({
+        const target = {
           file: abs,
           to: abs.replace(/\.js$/, ".ts"),
           status: "flagged",
           blockedBy: [],
           flags: [],
           allowedKinds: [],
-        });
+        } as TsModeTarget;
         addFlag(
           target,
           abs.endsWith(".js")
@@ -701,32 +613,28 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
       }
       if (!targetFiles.has(abs)) {
         targetFiles.add(abs);
-        targets.push(
-          /** @type {TsModeTarget} */ ({
-            file: abs,
-            to: abs.replace(/\.js$/, ".ts"),
-            status: "ready",
-            blockedBy: [],
-            flags: [],
-            allowedKinds: [],
-          }),
-        );
+        targets.push({
+          file: abs,
+          to: abs.replace(/\.js$/, ".ts"),
+          status: "ready",
+          blockedBy: [],
+          flags: [],
+          allowedKinds: [],
+        } as TsModeTarget);
       }
     } else {
       for (const file of candidates) {
         if (!file.startsWith(`${abs}${path.sep}`)) continue;
         if (targetFiles.has(file)) continue;
         targetFiles.add(file);
-        targets.push(
-          /** @type {TsModeTarget} */ ({
-            file,
-            to: file.replace(/\.js$/, ".ts"),
-            status: "ready",
-            blockedBy: [],
-            flags: [],
-            allowedKinds: [],
-          }),
-        );
+        targets.push({
+          file,
+          to: file.replace(/\.js$/, ".ts"),
+          status: "ready",
+          blockedBy: [],
+          flags: [],
+          allowedKinds: [],
+        } as TsModeTarget);
       }
     }
   }
@@ -801,7 +709,7 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
       continue;
     }
     for (const f of soft) {
-      const kind = /** @type {string} */ (f.kind);
+      const kind = f.kind as string;
       if (!target.allowedKinds.includes(kind)) target.allowedKinds.push(kind);
     }
     if (target.blockedBy.length > 0) {
@@ -829,7 +737,7 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
     for (const flag of blocking) addFlag(target, flag);
     for (const flag of flags) {
       if (allowFlags.has(flag.kind) && !target.allowedKinds.includes(flag.kind))
-        target.allowedKinds.push(/** @type {string} */ (flag.kind));
+        target.allowedKinds.push(flag.kind as string);
     }
     if (blocking.length > 0) {
       target.status = "flagged";
@@ -838,18 +746,15 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
     target.newText = newText;
   }
 
-  /** @type {TsModeTarget[]} */
-  const proofCandidates = targets.filter((t) => t.status === "ready");
+  const proofCandidates: TsModeTarget[] = targets.filter((t) => t.status === "ready");
 
-  /** @type {TsModeTarget[]} */
-  const accepted = [];
+  const accepted: TsModeTarget[] = [];
   const expectedKeys = new Set();
   if (proofCandidates.length > 0) {
     const baseline = compileBaseline(root, parsed);
     plan.baselineDiagnostics = baseline;
     if (baseline.length === 0) {
-      /** @param {TsModeTarget[]} batch @returns {{ live: TsModeTarget[], newErrors: TsDiag[] }} */
-      const attempt = (batch) => {
+      const attempt = (batch: TsModeTarget[]): { live: TsModeTarget[]; newErrors: TsDiag[] } => {
         const active = [...accepted, ...batch];
         const edits = active.flatMap((t) =>
           configEditsFor(root, configText, relPath(root, t.file)),
@@ -924,8 +829,8 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
       if (!/\.(?:js|jsx|ts|tsx|mjs|cjs)$/.test(file) || targetSet.has(file)) continue;
       const text = fs.readFileSync(file, "utf8");
       let count = 0;
-      /** @type {string[]} */
-      const specs = [];
+
+      const specs: string[] = [];
       for (const { spec } of runtimeSpecs(file, text)) {
         if (!spec.endsWith(".js")) continue;
         const resolved = resolver.resolve(file, spec);
@@ -959,13 +864,15 @@ export function buildTsPlan(root, targetArgs, allowFlags) {
   return plan;
 }
 
-/**
- * @param {object} options
- * @param {string} options.root
- * @param {TsWrite[]} options.writes
- * @param {TsConfigEdit[]} options.configEdits
- */
-export function applyTsWrites({ root, writes, configEdits }) {
+export function applyTsWrites({
+  root,
+  writes,
+  configEdits,
+}: {
+  root: string;
+  writes: TsWrite[];
+  configEdits: TsConfigEdit[];
+}) {
   for (const write of writes) {
     if (!fs.existsSync(write.from))
       throw new Error(`preflight failed: ${relPath(root, write.from)} does not exist`);
@@ -984,7 +891,7 @@ export function applyTsWrites({ root, writes, configEdits }) {
         stdio: ["ignore", "ignore", "pipe"],
       });
     } catch (err) {
-      const e = /** @type {{ stderr?: Buffer | string, message?: string }} */ (err);
+      const e = err as { stderr?: Buffer | string; message?: string };
       const why = String(e.stderr ?? e.message ?? err).trim();
       throw new Error(
         `preflight failed: git mv ${relPath(root, write.from)} ${relPath(root, write.to)}: ${why}`,
