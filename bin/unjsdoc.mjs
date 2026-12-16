@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { buildPlan, resolveSpec } from "../lib/plan.mts";
-import { transformFile } from "../lib/transform.mjs";
+import { transformFile } from "../lib/transform.mts";
 import { applyWrites } from "../lib/rename.mts";
 import { buildTsPlan, applyTsWrites } from "../lib/ts-mode.mjs";
 

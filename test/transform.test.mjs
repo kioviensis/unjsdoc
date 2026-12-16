@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { transformFile } from "../lib/transform.mjs";
+import { transformFile } from "../lib/transform.mts";
 import { nodeTypeRoots } from "../lib/node-types.mts";
 
 /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */

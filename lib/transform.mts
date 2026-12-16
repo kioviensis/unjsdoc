@@ -4,77 +4,90 @@ import { nodeTypeRoots } from "./node-types.mts";
 
 const RESIDUAL_CODES = new Set([7005, 7006, 7008, 7010, 7022, 7023, 2304, 2552, 2582]);
 
-/**
- * @typedef {import("./plan.mts").ResolvedSpec} ResolvedSpec
- */
+export type ResolvedSpec = import("./plan.mts").ResolvedSpec;
 
-/**
- * @typedef {object} Flag
- * @property {string} kind
- * @property {string} [detail]
- * @property {number} [at]
- */
+export interface Flag {
+  kind: string;
+  detail?: string;
+  at?: number;
+}
 
-/**
- * @typedef {object} Splice
- * @property {number} start
- * @property {number} end
- * @property {string} text
- */
+export interface Splice {
+  start: number;
+  end: number;
+  text: string;
+}
 
-/**
- * @typedef {object} ParsedTag
- * @property {string} tag
- * @property {string | null} typeText
- * @property {string | null} name
- * @property {boolean} optional
- * @property {string} desc
- * @typedef {ParsedTag | null} MaybeTag
- */
+export interface ParsedTag {
+  tag: string;
+  typeText: string | null;
+  name: string | null;
+  optional: boolean;
+  desc: string;
+}
 
-/**
- * @typedef {object} TagInfo
- * @property {number} start
- * @property {number} end
- * @property {string} text
- * @property {string} tagName
- */
+export type MaybeTag = ParsedTag | null;
 
-/**
- * @typedef {object} DocNodeInfo
- * @property {number} start
- * @property {number} end
- * @property {false} synthetic
- * @property {TagInfo[]} tags
- */
+export interface TagInfo {
+  start: number;
+  end: number;
+  text: string;
+  tagName: string;
+}
 
-/**
- * @typedef {object} DocCommentInfo
- * @property {number} start
- * @property {number} end
- * @property {true} synthetic
- * @property {TagInfo[]} tags
- * @property {ParsedTag[]} parsed
- */
+export interface DocNodeInfo {
+  start: number;
+  end: number;
+  synthetic: false;
+  tags: TagInfo[];
+}
 
-/** @typedef {DocNodeInfo | DocCommentInfo} DocInfo */
+export interface DocCommentInfo {
+  start: number;
+  end: number;
+  synthetic: true;
+  tags: TagInfo[];
+  parsed: ParsedTag[];
+}
 
-/**
- * @typedef {object} TransformOptions
- * @property {string} filePath
- * @property {string} sourceText
- * @property {(spec: string) => ResolvedSpec} resolveSpec
- */
+export type DocInfo = DocNodeInfo | DocCommentInfo;
 
-/**
- * @typedef {{ external: true, unresolved: false, internal: false, spec: string, newSpec: null }} ClassifiedExternal
- * @typedef {{ external: false, unresolved: true, internal: false, spec: string, newSpec: null }} ClassifiedUnresolved
- * @typedef {{ external: false, unresolved: false, internal: true, spec: null, newSpec: string }} ClassifiedInternal
- * @typedef {ClassifiedExternal | ClassifiedUnresolved | ClassifiedInternal} ClassifiedSpec
- */
+export interface TransformOptions {
+  filePath: string;
+  sourceText: string;
+  resolveSpec: (spec: string) => ResolvedSpec;
+}
 
-/** @param {string} text @returns {string} */
-function collapseType(text) {
+export type ClassifiedExternal = {
+  external: true;
+  unresolved: false;
+  internal: false;
+  spec: string;
+  newSpec: null;
+};
+export type ClassifiedUnresolved = {
+  external: false;
+  unresolved: true;
+  internal: false;
+  spec: string;
+  newSpec: null;
+};
+export type ClassifiedInternal = {
+  external: false;
+  unresolved: false;
+  internal: true;
+  spec: null;
+  newSpec: string;
+};
+export type ClassifiedSpec = ClassifiedExternal | ClassifiedUnresolved | ClassifiedInternal;
+
+type FunctionNode =
+  | import("ts-morph").FunctionDeclaration
+  | import("ts-morph").MethodDeclaration
+  | import("ts-morph").ArrowFunction
+  | import("ts-morph").FunctionExpression;
+
+function collapseType(text: string): string {
   return text
     .split("\n")
     .map((line) => line.replace(/^\s*\*\s?/, "").trim())
@@ -82,8 +95,7 @@ function collapseType(text) {
     .join(" ");
 }
 
-/** @param {string} raw @returns {MaybeTag} */
-function parseTag(raw) {
+function parseTag(raw: string): MaybeTag {
   const match = /^@([\w$.-]+)\s*/.exec(raw);
   if (!match) return null;
   const tag = match[1];
@@ -121,13 +133,8 @@ function parseTag(raw) {
   return { tag, typeText, name, optional, desc: rest.replace(/^[ \t]+/, "").trim() };
 }
 
-/**
- * @param {string} bodyClean
- * @returns {{ prose: string, tags: ParsedTag[] }}
- */
-function splitTags(bodyClean) {
-  /** @type {ParsedTag[]} */
-  const tags = [];
+function splitTags(bodyClean: string): { prose: string; tags: ParsedTag[] } {
+  const tags: ParsedTag[] = [];
   const starts = [];
   const boundary = /@[A-Za-z$][\w$.-]*/g;
   let match;
@@ -141,15 +148,12 @@ function splitTags(bodyClean) {
   for (let i = 0; i < starts.length; i += 1) {
     const from = starts[i].index + starts[i].tag.length;
     const to = i + 1 < starts.length ? starts[i + 1].index : bodyClean.length;
-    tags.push(
-      /** @type {ParsedTag} */ (parseTag(`@${starts[i].tag.slice(1)}${bodyClean.slice(from, to)}`)),
-    );
+    tags.push(parseTag(`@${starts[i].tag.slice(1)}${bodyClean.slice(from, to)}`) as ParsedTag);
   }
   return { prose, tags };
 }
 
-/** @param {string} text @param {number} from @returns {number} */
-function matchParen(text, from) {
+function matchParen(text: string, from: number): number {
   if (text[from] === ")") return from;
   let depth = 0;
   for (let i = from; i < text.length; i += 1) {
@@ -162,8 +166,7 @@ function matchParen(text, from) {
   return -1;
 }
 
-/** @param {{ getText: () => string }} tag @returns {string} */
-function normalizeTagNodeText(tag) {
+function normalizeTagNodeText(tag: { getText: () => string }): string {
   return tag
     .getText()
     .split("\n")
@@ -171,24 +174,20 @@ function normalizeTagNodeText(tag) {
     .join("\n");
 }
 
-/**
- * @param {string} sourceText
- * @param {number} tagStart
- * @param {number} tagEnd
- * @param {number} minStart
- * @returns {{ start: number, end: number }}
- */
-function stripTagLine(sourceText, tagStart, tagEnd, minStart) {
+function stripTagLine(
+  sourceText: string,
+  tagStart: number,
+  tagEnd: number,
+  minStart: number,
+): { start: number; end: number } {
   let start = tagStart;
   while (start > minStart && /[ \t*]/.test(sourceText[start - 1])) start -= 1;
   if (start > minStart && sourceText[start - 1] === "\n") start += 1;
   return { start, end: tagEnd };
 }
 
-/** @param {import("ts-morph").SourceFile} sf @returns {[number, number][]} */
-function stringLiteralRanges(sf) {
-  /** @type {[number, number][]} */
-  const ranges = [];
+function stringLiteralRanges(sf: import("ts-morph").SourceFile): [number, number][] {
+  const ranges: [number, number][] = [];
   for (const kind of [
     SyntaxKind.StringLiteral,
     SyntaxKind.TemplateExpression,
@@ -199,18 +198,11 @@ function stringLiteralRanges(sf) {
   return ranges;
 }
 
-/** @param {[number, number][]} ranges @param {number} start @returns {boolean} */
-function inRanges(ranges, start) {
+function inRanges(ranges: [number, number][], start: number): boolean {
   return ranges.some(([from, to]) => start >= from && start < to);
 }
 
-/**
- * @param {string} name
- * @param {ParsedTag[]} propertyTags
- * @param {string} prose
- * @returns {string}
- */
-function buildInterface(name, propertyTags, prose) {
+function buildInterface(name: string, propertyTags: ParsedTag[], prose: string): string {
   const lines = [];
   if (prose) lines.push(`/** ${prose.replace(/\n/g, " ")} */`);
   lines.push(`interface ${name} {`);
@@ -225,16 +217,14 @@ function buildInterface(name, propertyTags, prose) {
   return lines.join("\n");
 }
 
-/**
- * @typedef {object} CoreOptions
- * @property {string} filePath
- * @property {string} sourceText
- * @property {(spec: string) => ResolvedSpec} resolveSpec
- * @property {(fromFile: string, resolvedFile: string) => string} formatInternalSpec
- */
+export interface CoreOptions {
+  filePath: string;
+  sourceText: string;
+  resolveSpec: (spec: string) => ResolvedSpec;
+  formatInternalSpec: (fromFile: string, resolvedFile: string) => string;
+}
 
-/** @param {string} fromFile @param {string} resolvedFile @returns {string} */
-function mtsInternalSpec(fromFile, resolvedFile) {
+function mtsInternalSpec(fromFile: string, resolvedFile: string): string {
   const relPath = path.relative(path.dirname(fromFile), resolvedFile).split(path.sep).join("/");
   return relPath.startsWith(".") ? relPath : `./${relPath}`;
 }
@@ -243,25 +233,28 @@ function mtsInternalSpec(fromFile, resolvedFile) {
  * Syntax transform shared by the .mts and .ts modes. Converts JSDoc comments
  * into syntax, require calls into imports, and module.exports into export
  * statements. Runs no compile check of its own.
- * @param {CoreOptions} options
- * @returns {{ newText: string, flags: Flag[] }}
  */
-export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatInternalSpec }) {
+export function transformSyntaxCore({
+  filePath,
+  sourceText,
+  resolveSpec,
+  formatInternalSpec,
+}: CoreOptions): { newText: string; flags: Flag[] } {
   const project = new Project({ compilerOptions: { allowJs: true } });
   const sf = project.createSourceFile(filePath, sourceText, { overwrite: true });
-  /** @type {Splice[]} */
-  const splices = [];
+
+  const splices: Splice[] = [];
   const flags = [];
-  /** @type {(start: number, end: number, text: string) => void} */
-  const push = (start, end, text) => {
+
+  const push: (start: number, end: number, text: string) => void = (start, end, text) => {
     splices.push({ start, end, text });
   };
-  /** @type {[number, number][]} */
-  const owned = [];
-  /** @type {Set<import("ts-morph").Node>} */
-  const handledRequireCalls = new Set();
-  /** @type {Set<import("ts-morph").Node>} */
-  const flaggedRequireCalls = new Set();
+
+  const owned: [number, number][] = [];
+
+  const handledRequireCalls: Set<import("ts-morph").Node> = new Set();
+
+  const flaggedRequireCalls: Set<import("ts-morph").Node> = new Set();
 
   const stringRanges = stringLiteralRanges(sf);
 
@@ -341,11 +334,10 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
     scan = closeIdx + 2;
   }
 
-  /** @param {number} startPos @returns {boolean} */
-  const isInOwned = (startPos) => owned.some(([from, to]) => startPos >= from && startPos < to);
+  const isInOwned = (startPos: number) =>
+    owned.some(([from, to]) => startPos >= from && startPos < to);
 
-  /** @param {string} spec @returns {ClassifiedSpec} */
-  const classifySpec = (spec) => {
+  const classifySpec = (spec: string): ClassifiedSpec => {
     const resolved = resolveSpec(spec);
     if (resolved.external)
       return { external: true, unresolved: false, internal: false, spec, newSpec: null };
@@ -447,8 +439,7 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
       const stmtStart = st.getStart();
       const stmtEnd = st.getEnd();
       const inner = splices.filter((s) => s.start >= stmtStart && s.end <= stmtEnd);
-      /** @param {import("ts-morph").Node} init @returns {string} */
-      const buildHoisted = (init) => {
+      const buildHoisted = (init: import("ts-morph").Node): string => {
         const start = init.getStart();
         const end = init.getEnd();
         const sub = inner
@@ -483,7 +474,7 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
               init.getText() === exportName ? exportName : `${init.getText()} as ${exportName}`,
             );
           } else if (initKind === SyntaxKind.FunctionExpression) {
-            const fnName = /** @type {import("ts-morph").FunctionExpression} */ (init).getName();
+            const fnName = (init as import("ts-morph").FunctionExpression).getName();
             if (!fnName) {
               ok = false;
               break;
@@ -515,8 +506,7 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
     }
   };
 
-  /** @param {import("ts-morph").JSDoc} doc @returns {DocNodeInfo} */
-  const normalizeDoc = (doc) => ({
+  const normalizeDoc = (doc: import("ts-morph").JSDoc): DocNodeInfo => ({
     start: doc.getStart(),
     end: doc.getEnd(),
     synthetic: false,
@@ -528,11 +518,9 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
     })),
   });
 
-  /**
-   * @param {import("ts-morph").VariableStatement | import("ts-morph").PropertyAssignment} node
-   * @returns {DocCommentInfo | null}
-   */
-  const docFromComment = (node) => {
+  const docFromComment = (
+    node: import("ts-morph").VariableStatement | import("ts-morph").PropertyAssignment,
+  ): DocCommentInfo | null => {
     const ranges = node.getLeadingCommentRanges();
     const jsdocRange = [...ranges].reverse().find((r) => r.getText().startsWith("/**"));
     if (!jsdocRange) return null;
@@ -550,39 +538,30 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
     };
   };
 
-  /**
-   * @typedef {import("ts-morph").FunctionDeclaration | import("ts-morph").MethodDeclaration | import("ts-morph").ArrowFunction | import("ts-morph").FunctionExpression} FunctionNode
-   */
-
-  /** @param {FunctionNode} fnNode @returns {DocInfo[]} */
-  const docSource = (fnNode) => {
+  const docSource = (fnNode: FunctionNode): DocInfo[] => {
     if (fnNode.getJsDocs && fnNode.getJsDocs().length > 0)
       return fnNode.getJsDocs().map(normalizeDoc);
     const parent = fnNode.getParent();
     if (parent && parent.getKind() === SyntaxKind.VariableDeclaration) {
-      const owner =
-        /** @type {import("ts-morph").Node & { getJsDocs?: () => import("ts-morph").JSDoc[] }} */ (
-          parent.getParent()
-        );
+      const owner = parent.getParent() as import("ts-morph").Node & {
+        getJsDocs?: () => import("ts-morph").JSDoc[];
+      };
       if (owner.getJsDocs && owner.getJsDocs().length > 0)
         return owner.getJsDocs().map(normalizeDoc);
       const ownerComment =
         owner.getKind() === SyntaxKind.VariableStatement
-          ? docFromComment(/** @type {import("ts-morph").VariableStatement} */ (owner))
+          ? docFromComment(owner as import("ts-morph").VariableStatement)
           : null;
       if (ownerComment) return [ownerComment];
     }
     if (parent && parent.getKind() === SyntaxKind.PropertyAssignment) {
-      const fromComment = docFromComment(
-        /** @type {import("ts-morph").PropertyAssignment} */ (parent),
-      );
+      const fromComment = docFromComment(parent as import("ts-morph").PropertyAssignment);
       if (fromComment) return [fromComment];
     }
     return [];
   };
 
-  /** @param {FunctionNode} fnNode */
-  const processFunction = (fnNode) => {
+  const processFunction = (fnNode: FunctionNode) => {
     if (fnNode.getKind() === SyntaxKind.ArrowFunction && fnNode.getParameters().length > 0) {
       if (sourceText[fnNode.getStart()] !== "(") {
         flags.push({ kind: "arrow-paren-required", detail: fnNode.getText().slice(0, 40) });
@@ -595,9 +574,9 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
     if (isInOwned(doc.start)) return;
     const parsed = doc.synthetic
       ? doc.parsed
-      : /** @type {ParsedTag[]} */ (
-          doc.tags.map((tag) => parseTag(normalizeTagNodeText({ getText: () => tag.text })))
-        );
+      : (doc.tags.map((tag) =>
+          parseTag(normalizeTagNodeText({ getText: () => tag.text })),
+        ) as ParsedTag[]);
     const paramTags = parsed.filter((t) => t !== null && t.tag === "param");
     const returnsTag = parsed.find(
       (t) => t !== null && (t.tag === "returns" || t.tag === "return"),
@@ -605,10 +584,12 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
     const templateTags = parsed.filter((t) => t !== null && t.tag === "template");
     if (paramTags.length === 0 && !returnsTag && templateTags.length === 0) return;
 
-    /** @type {Map<string, ParsedTag>} */
-    const direct = new Map();
-    /** @type {Map<string, { path: string, typeText: string | null, optional: boolean, desc: string }[]>} */
-    const sub = new Map();
+    const direct: Map<string, ParsedTag> = new Map();
+
+    const sub: Map<
+      string,
+      { path: string; typeText: string | null; optional: boolean; desc: string }[]
+    > = new Map();
     for (const tag of paramTags) {
       if (!tag.name) continue;
       if (tag.name === "this") {
@@ -713,8 +694,7 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
         const consumed = allTags.filter((tag) => consumedKinds.has(tag.tagName));
         const docStart = doc.start;
         const docEnd = doc.end;
-        const lineStartOf = /** @param {number} pos */ (pos) =>
-          stripTagLine(sourceText, pos, pos, docStart + 3).start;
+        const lineStartOf = (pos: number) => stripTagLine(sourceText, pos, pos, docStart + 3).start;
         const ranges = [];
         let collapsed = false;
         for (let i = 0; i < consumed.length; i += 1) {
@@ -737,7 +717,7 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
   sf.forEachDescendant((node) => {
     const kind = node.getKind();
     if (kind === SyntaxKind.FunctionDeclaration || kind === SyntaxKind.MethodDeclaration) {
-      processFunction(/** @type {FunctionNode} */ (node));
+      processFunction(node as FunctionNode);
     } else if (kind === SyntaxKind.ArrowFunction || kind === SyntaxKind.FunctionExpression) {
       const parent = node.getParent();
       if (
@@ -745,7 +725,7 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
         (parent.getKind() === SyntaxKind.VariableDeclaration ||
           parent.getKind() === SyntaxKind.PropertyAssignment)
       ) {
-        processFunction(/** @type {FunctionNode} */ (node));
+        processFunction(node as FunctionNode);
       }
     }
   });
@@ -806,10 +786,11 @@ export function transformSyntaxCore({ filePath, sourceText, resolveSpec, formatI
 /**
  * Full .mts transform: the shared syntax transform plus the per-file strictness
  * probe.
- * @param {TransformOptions} options
- * @returns {{ newText: string, flags: Flag[] }}
  */
-export function transformFile({ filePath, sourceText, resolveSpec }) {
+export function transformFile({ filePath, sourceText, resolveSpec }: TransformOptions): {
+  newText: string;
+  flags: Flag[];
+} {
   const { newText: out, flags } = transformSyntaxCore({
     filePath,
     sourceText,
