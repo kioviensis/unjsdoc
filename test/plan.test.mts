@@ -5,8 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { buildPlan } from "../lib/plan.mts";
 
-/** @returns {string} */
-function makeMiniRepo() {
+function makeMiniRepo(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "unjsdoc-plan-"));
   fs.mkdirSync(path.join(root, "lib"));
   fs.mkdirSync(path.join(root, "test"));
