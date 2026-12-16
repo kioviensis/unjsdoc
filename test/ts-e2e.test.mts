@@ -10,13 +10,11 @@ const binPath = path.join(repoRoot, "bin", "unjsdoc.mts");
 const tscPath = path.join(repoRoot, "node_modules", ".bin", "tsc");
 const esbuildPath = path.join(repoRoot, "node_modules", ".bin", "esbuild");
 
-/** @param {string[]} args @param {string} cwd @returns {string} */
-function runBin(args, cwd) {
+function runBin(args: string[], cwd: string): string {
   return execFileSync(process.execPath, [binPath, ...args], { cwd, encoding: "utf8" });
 }
 
-/** @param {string[]} args @param {string} cwd @returns {{ status: number, stdout: string }} */
-function runBinAllowFail(args, cwd) {
+function runBinAllowFail(args: string[], cwd: string): { status: number; stdout: string } {
   try {
     const stdout = execFileSync(process.execPath, [binPath, ...args], {
       cwd,
@@ -24,13 +22,12 @@ function runBinAllowFail(args, cwd) {
     });
     return { status: 0, stdout };
   } catch (err) {
-    const failure = /** @type {{ status?: number, stdout?: string }} */ (err);
+    const failure = err as { status?: number; stdout?: string };
     return { status: failure.status ?? 1, stdout: failure.stdout ?? "" };
   }
 }
 
-/** @param {string} name @param {string} prefix @returns {string} */
-function makeFixtureRepo(name, prefix) {
+function makeFixtureRepo(name: string, prefix: string): string {
   const root = path.join(
     repoRoot,
     ".tmp",
@@ -44,8 +41,7 @@ function makeFixtureRepo(name, prefix) {
   return root;
 }
 
-/** @param {string} root @returns {string} */
-function buildAndRun(root) {
+function buildAndRun(root: string): string {
   execFileSync(
     esbuildPath,
     [
@@ -60,13 +56,12 @@ function buildAndRun(root) {
   return execFileSync(process.execPath, ["out.cjs"], { cwd: root, encoding: "utf8" }).trim();
 }
 
-/** @param {string} root @returns {string} */
-function tscErrors(root) {
+function tscErrors(root: string): string {
   try {
     execFileSync(tscPath, ["-p", ".", "--noEmit"], { cwd: root, encoding: "utf8" });
     return "";
   } catch (err) {
-    return /** @type {{ stdout?: string }} */ (err).stdout ?? "";
+    return (err as { stdout?: string }).stdout ?? "";
   }
 }
 
@@ -146,16 +141,13 @@ test("nodenext fixture: generated imports name the emitted js, the tree compiles
 test("a wrong argument is TS2345 before migration and survives the mixed tree and full migration", () => {
   const wrongArg = 'console.log(run("two"));';
   const rightArg = "console.log(run(2));";
-  /** @param {string} root */
-  const consumerPath = (root) => path.join(root, "src", "consumer.js");
-  /** @param {string} root */
-  const withWrongArg = (root) =>
+  const consumerPath = (root: string) => path.join(root, "src", "consumer.js");
+  const withWrongArg = (root: string) =>
     fs.writeFileSync(
       consumerPath(root),
       fs.readFileSync(consumerPath(root), "utf8").replace(rightArg, wrongArg),
     );
-  /** @param {string} root */
-  const withRightArg = (root) =>
+  const withRightArg = (root: string) =>
     fs.writeFileSync(
       consumerPath(root),
       fs.readFileSync(consumerPath(root), "utf8").replace(wrongArg, rightArg),
