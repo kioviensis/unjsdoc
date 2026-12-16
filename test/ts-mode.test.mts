@@ -8,13 +8,14 @@ import { fileURLToPath } from "node:url";
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const binPath = path.join(repoRoot, "bin", "unjsdoc.mts");
 
-/** @param {string[]} args @param {string} cwd @returns {string} */
-function runBin(args, cwd) {
+function runBin(args: string[], cwd: string): string {
   return execFileSync(process.execPath, [binPath, ...args], { cwd, encoding: "utf8" });
 }
 
-/** @param {string[]} args @param {string} cwd @returns {{ status: number, stdout: string, stderr: string }} */
-function runBinAllowFail(args, cwd) {
+function runBinAllowFail(
+  args: string[],
+  cwd: string,
+): { status: number; stdout: string; stderr: string } {
   try {
     const stdout = execFileSync(process.execPath, [binPath, ...args], {
       cwd,
@@ -22,7 +23,7 @@ function runBinAllowFail(args, cwd) {
     });
     return { status: 0, stdout, stderr: "" };
   } catch (err) {
-    const failure = /** @type {{ status?: number, stdout?: string, stderr?: string }} */ (err);
+    const failure = err as { status?: number; stdout?: string; stderr?: string };
     return {
       status: failure.status ?? 1,
       stdout: failure.stdout ?? "",
@@ -31,8 +32,7 @@ function runBinAllowFail(args, cwd) {
   }
 }
 
-/** @param {string} name @param {string} prefix @returns {string} */
-function makeFixtureRepo(name, prefix) {
+function makeFixtureRepo(name: string, prefix: string): string {
   const root = path.join(
     repoRoot,
     ".tmp",
@@ -46,13 +46,11 @@ function makeFixtureRepo(name, prefix) {
   return root;
 }
 
-/** @param {string} root @returns {string} */
-function gitState(root) {
+function gitState(root: string): string {
   return execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" });
 }
 
-/** @param {string} root @returns {string} */
-function fileHashes(root) {
+function fileHashes(root: string): string {
   return execFileSync(
     "git",
     ["ls-files", "-z"].flatMap((arg) => (arg === "-z" ? [arg] : arg.split("\n"))),
