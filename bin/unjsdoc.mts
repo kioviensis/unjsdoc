@@ -17,15 +17,15 @@ already .mts and the transform reports no flags (or only allowed kinds).
 With --ts readiness also requires a clean strict baseline and a passing
 project-wide differential proof.`;
 
-export type Mode = { write: boolean; ts: boolean; allowFlags: Set<string>; targets: string[] };
+type Mode = { write: boolean; ts: boolean; allowFlags: Set<string>; targets: string[] };
 
 function parseArgs(argv: string[]): Mode {
-  const mode = {
+  const mode: Mode = {
     write: false,
     ts: false,
     allowFlags: new Set(),
     targets: [],
-  } as Mode;
+  };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--write") mode.write = true;

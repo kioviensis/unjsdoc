@@ -14,6 +14,7 @@ Guidance for coding agents in unjsdoc. Keep this concrete and synchronized. Code
 - `assets/readme/` holds the README SVG hero and the mechanism diagram.
 - `test/*.test.mts` holds rule fixtures, differential strictness checks, and the end-to-end fixtures that run `examples/mini-repo`, `examples/ts-bundler`, and `examples/ts-nodenext` through the real CLI. The `--ts` tests create temp git repositories under `.tmp/` (gitignored) so `tsc`, `esbuild`, and `@types/node` resolve from this repository's `node_modules`.
 - `docs/DESIGN.md` is the transform-rule reference; `docs/RUNBOOK.md` is the campaign procedure.
+- `scripts/build.mts` type-strips `bin/` + `lib/` to plain `.mjs` in gitignored `dist/` at pack time (`prepack`): Node refuses to run `.mts` from inside `node_modules`, so the published CLI is the stripped `.mjs`. `scripts/check-package-files.mts` validates the tarball against Git plus `dist/`.
 
 ## Operating Rules
 

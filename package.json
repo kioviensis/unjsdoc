@@ -31,7 +31,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check:package": "node scripts/check-package-files.mts",
+    "check:package": "npm run build && node scripts/check-package-files.mts",
     "build": "node scripts/build.mts",
     "prepack": "npm run build"
   },
