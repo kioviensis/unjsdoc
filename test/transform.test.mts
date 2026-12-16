@@ -6,12 +6,17 @@ import path from "node:path";
 import { transformFile } from "../lib/transform.mts";
 import { nodeTypeRoots } from "../lib/node-types.mts";
 
-/** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
-const externalOnly = (spec) => ({ external: true, unresolved: false, file: null, spec });
+const externalOnly: (spec: string) => import("../lib/plan.mts").ResolvedSpec = (spec) => ({
+  external: true,
+  unresolved: false,
+  file: null,
+  spec,
+});
 
-/** @param {string} sourceText @param {(spec: string) => import("../lib/plan.mts").ResolvedSpec} [resolveSpec] */
-const run = (sourceText, resolveSpec = externalOnly) =>
-  transformFile({ filePath: "/x/fixture.js", sourceText, resolveSpec });
+const run = (
+  sourceText: string,
+  resolveSpec: (spec: string) => import("../lib/plan.mts").ResolvedSpec = externalOnly,
+) => transformFile({ filePath: "/x/fixture.js", sourceText, resolveSpec });
 
 test("imports, exports, annotations and directives convert", () => {
   const input = `// @ts-check
@@ -52,8 +57,8 @@ test("internal require becomes a named import from the migrated dependency", () 
 const { parse } = require("./leaf");
 module.exports = { parse };
 `;
-  /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
-  const resolveSpec = (spec) =>
+
+  const resolveSpec: (spec: string) => import("../lib/plan.mts").ResolvedSpec = (spec) =>
     spec.startsWith(".")
       ? {
           external: false,
@@ -169,8 +174,8 @@ const MODE = Object.freeze({ a: "a" });
 
 module.exports = function broken() { return 1; };
 `;
-  /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
-  const resolveSpec = (spec) => {
+
+  const resolveSpec: (spec: string) => import("../lib/plan.mts").ResolvedSpec = (spec) => {
     if (spec === "./package.json")
       return { external: false, unresolved: false, file: "/x/package.json", spec };
     if (spec.startsWith("."))
@@ -201,8 +206,13 @@ test("dependency that is still .js is flagged, not converted", () => {
 const { parse } = require("./leaf");
 module.exports = { parse };
 `;
-  /** @type {(spec: string) => import("../lib/plan.mts").ResolvedSpec} */
-  const resolveSpec = (spec) => ({ external: false, unresolved: false, file: "/x/leaf.js", spec });
+
+  const resolveSpec: (spec: string) => import("../lib/plan.mts").ResolvedSpec = (spec) => ({
+    external: false,
+    unresolved: false,
+    file: "/x/leaf.js",
+    spec,
+  });
   const { newText, flags } = run(input, resolveSpec);
   assert.ok(flags.some((f) => f.kind === "dependency-not-migrated"));
   assert.ok(!newText.includes("import"));
@@ -236,14 +246,12 @@ export function f(s: string): number { return s * 2; }
 `;
 
   const typeRoots = nodeTypeRoots();
-  /**
-   * @param {string} fileName
-   * @param {string} text
-   * @param {boolean} allowJs
-   * @param {boolean} checkJs
-   * @returns {import("typescript").Diagnostic[]}
-   */
-  const compile = (fileName, text, allowJs, checkJs) => {
+  const compile = (
+    fileName: string,
+    text: string,
+    allowJs: boolean,
+    checkJs: boolean,
+  ): import("typescript").Diagnostic[] => {
     const filePath = path.join(dir, fileName);
     fs.writeFileSync(filePath, text);
     const options = {
@@ -272,8 +280,7 @@ export function f(s: string): number { return s * 2; }
   assert.ok(compile("bad.mts", postBroken, false, false).length > 0);
 });
 
-/** @returns {boolean} */
-function supportsTypeStripping() {
+function supportsTypeStripping(): boolean {
   const [major, minor] = process.versions.node.split(".").map(Number);
   return major >= 24 || (major === 23 && minor >= 6) || (major === 22 && minor >= 18);
 }
