@@ -10,13 +10,19 @@ const files: string[] = packed[0]?.files?.map((file: { path: string }) => file.p
 const tracked = new Set(
   execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean),
 );
-const missing = files.filter((path) => !tracked.has(path));
+const missing = files.filter((file) => !tracked.has(file) && !file.startsWith("dist/"));
+const hasBin = files.includes("dist/bin/unjsdoc.mjs");
 
-if (missing.length > 0) {
+if (missing.length > 0 || !hasBin) {
   process.stderr.write(
-    `Package contains files absent from Git:\n${missing.map((path) => `- ${path}`).join("\n")}\n`,
+    [
+      "Package check failed:",
+      ...missing.map((file) => `- not tracked and not dist: ${file}`),
+      ...(hasBin ? [] : ["- dist/bin/unjsdoc.mjs missing (run npm run build)"]),
+    ]
+      .join("\n") + "\n",
   );
   process.exitCode = 1;
 } else {
-  process.stdout.write(`Package files tracked: ${files.length}\n`);
+  process.stdout.write(`Package files tracked or built: ${files.length}\n`);
 }

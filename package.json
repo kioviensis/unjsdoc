@@ -4,11 +4,10 @@
   "description": "Promote JSDoc types to real TypeScript — with proof that nothing was lost. A bottom-up codemod that converts JSDoc-typed CommonJS .js files into typed ESM .mts files.",
   "type": "module",
   "bin": {
-    "unjsdoc": "bin/unjsdoc.mts"
+    "unjsdoc": "dist/bin/unjsdoc.mjs"
   },
   "files": [
-    "bin",
-    "lib",
+    "dist",
     "docs",
     "README.md",
     "LICENSE",
@@ -24,7 +23,7 @@
     "cjs"
   ],
   "engines": {
-    "node": ">=22.18"
+    "node": ">=20"
   },
   "scripts": {
     "test": "node --test \"test/*.test.mts\"",
@@ -32,7 +31,9 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check:package": "node scripts/check-package-files.mts"
+    "check:package": "node scripts/check-package-files.mts",
+    "build": "node scripts/build.mts",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@types/node": "^26.6.11",

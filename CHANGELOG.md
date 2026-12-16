@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The tool's own sources are typed `.mts` now, run directly through Node's built-in type stripping; `engines` is `node >= 22.18`. No build step was added.
+- The tool's own sources are typed `.mts` now (running from a clone needs Node `>= 22.18` type stripping). The published package is unchanged for consumers: type-stripped plain `.mjs` built at pack time, `engines` stays `node >= 20`.
 
 ## [0.1.0] - 2026-12-10
 

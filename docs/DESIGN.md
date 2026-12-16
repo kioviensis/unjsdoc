@@ -80,7 +80,7 @@ docs/DESIGN.md docs/RUNBOOK.md
 
 Why ts-morph and a pinned `typescript@^5`: ts-morph needs the JavaScript compiler API (`ts.createSourceFile`). The TypeScript 7 native (Go) compiler ships no JavaScript compiler API, so the tool always parses and type-checks with its own tsc 5 — a direct dependency, never whatever TypeScript the target project pins. The target project's own tsc stays the sole typecheck authority for its checks; the tool's TS5 never touches them.
 
-The tool's own files are `.mts` (typed ESM): Node runs them directly through type stripping, so the tool ships the same shape it produces.
+The tool's own files are `.mts` (typed ESM): the repository runs the same shape the tool produces, on Node `>= 22.18` type stripping. The tarball is type-stripped `.mjs` built by `scripts/build.mts` — Node does not strip types inside `node_modules`, so the installed CLI stays plain JavaScript.
 
 ## CLI
 
