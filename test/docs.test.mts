@@ -43,5 +43,5 @@ test("the readme points at the canonical catalog and probe tables instead of dup
   const readme = fs.readFileSync(path.join(repoRoot, "README.md"), "utf8");
   assert.ok(readme.includes("docs/DESIGN.md#flag-catalog"));
   assert.ok(readme.includes("docs/DESIGN.md#probe-tables"));
-  assert.ok(!readme.includes("npx unjsdoc --"));
+  assert.ok(readme.includes("npx unjsdoc --plan"));
 });

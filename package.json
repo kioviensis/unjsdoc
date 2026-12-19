@@ -1,7 +1,7 @@
 {
   "name": "unjsdoc",
-  "version": "0.2.0",
-  "description": "Promote JSDoc types to real TypeScript — with proof that nothing was lost. A bottom-up codemod that converts JSDoc-typed CommonJS .js files into typed ESM .mts files.",
+  "version": "0.1.0",
+  "description": "Promote JSDoc types to real TypeScript \u2014 with proof that nothing was lost. A bottom-up codemod that converts JSDoc-typed CommonJS .js files into typed ESM .mts files.",
   "type": "module",
   "bin": {
     "unjsdoc": "dist/bin/unjsdoc.mjs"
@@ -9,6 +9,7 @@
   "files": [
     "dist",
     "docs",
+    "assets",
     "README.md",
     "LICENSE",
     "CHANGELOG.md"

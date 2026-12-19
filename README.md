@@ -130,17 +130,15 @@ node test/mid.test.js       # CJS test requiring migrated .mts still passes
 
 ## Usage
 
-Nothing is published yet; run the CLI from a clone of this repository (Node `>= 22.18` for type stripping):
-
 ```
-node bin/unjsdoc.mts --plan lib            # dry run: report, nothing is written
-node bin/unjsdoc.mts --write lib           # rename ready targets, rewrite consumers
-node bin/unjsdoc.mts --write lib --allow-flags lazy-require,json-require
-node bin/unjsdoc.mts --plan lib --format json   # one JSON object instead of the text report
-node bin/unjsdoc.mts --version
+npx unjsdoc --plan lib                 # dry run: report, nothing is written
+npx unjsdoc --write lib                # rename ready targets, rewrite consumers
+npx unjsdoc --write lib --allow-flags lazy-require,json-require
+npx unjsdoc --plan lib --format json   # one JSON object instead of the text report
+npx unjsdoc --version
 ```
 
-When the package ships to npm, the `node bin/unjsdoc.mts` prefixes above become `npx unjsdoc`.
+From a clone of this repository, `node bin/unjsdoc.mts` runs the same CLI without the npm download (Node `>= 22.18` for type stripping).
 
 Run from the repository root: a `package.json` and a `tsconfig.json` must exist there, because the tool rewrites `tsconfig` include entries and `package.json` script strings that name renamed files.
 
