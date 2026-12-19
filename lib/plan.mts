@@ -1,5 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
+import {
+  configEditsFor,
+  configListEntries,
+  parseJsoncFile,
+  rootOwnsNoListEntries,
+  scriptValueSpans,
+} from "./jsonc.mts";
+import { includeMatcher, isInsideRoot, replaceScriptPath, toComparePath } from "./paths.mts";
 
 const REQUIRE_SITE_RE = /(?<![.\w$])require\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g;
 const REQUIRE_ANY_RE = /(?<![.\w$])require\s*\(/g;
@@ -26,6 +34,7 @@ export interface Target {
   unresolvedSpecs: string[];
   unresolvedCount: number;
   renameMap: Record<string, string>;
+  configFlags: { kind: string; detail: string }[];
 }
 
 export interface ConsumerRewrite {
@@ -36,6 +45,7 @@ export interface ConsumerRewrite {
   newRaw: string;
   spec: string;
   newSpec: string;
+  targetFrom: string;
 }
 
 export interface ConsumerFlag {
@@ -44,16 +54,29 @@ export interface ConsumerFlag {
   count: number;
 }
 
+export interface PackageJsonReplacement {
+  targetFrom: string;
+  fromRel: string;
+  toRel: string;
+}
+
 export interface PackageJsonEdit {
   key: string;
+  start: number;
+  end: number;
   from: string;
   to: string;
+  raw: string;
+  replacements: PackageJsonReplacement[];
 }
 
 export interface TsconfigEdit {
-  index: number;
+  start: number;
+  end: number;
   from: string;
   to: string;
+  raw: string;
+  targetFrom: string;
 }
 
 export interface Plan {
@@ -65,36 +88,50 @@ export interface Plan {
   consumerFlags: ConsumerFlag[];
   packageJsonEdits: PackageJsonEdit[];
   tsconfigEdits: TsconfigEdit[];
+  configErrors: string[];
   missing: string[];
+  outOfScope: string[];
 }
 
 export function scopeFiles(root: string): string[] {
   const out: string[] = [];
-  const walk = (abs: string, recursive: boolean) => {
+  const walk = (abs: string, excludedDirs: Set<string>) => {
+    visited.add(fs.realpathSync(abs));
     for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
       const full = path.join(abs, entry.name);
-      if (entry.isDirectory()) {
-        if (recursive) walk(full, recursive);
-      } else if (entry.isFile() && entry.name.endsWith(".js")) {
+      let isFile = entry.isFile();
+      let isDir = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        let st = null;
+        try {
+          st = fs.statSync(full);
+        } catch {
+          continue;
+        }
+        isFile = st.isFile();
+        isDir = st.isDirectory();
+        if (isDir) {
+          const real = fs.realpathSync(full);
+          if (visited.has(real)) continue;
+          visited.add(real);
+        }
+      }
+      if (isDir) {
+        if (excludedDirs.has(entry.name)) continue;
+        walk(full, excludedDirs);
+      } else if (isFile && entry.name.endsWith(".js")) {
         out.push(full);
       }
     }
   };
+  const visited = new Set([fs.realpathSync(root)]);
+  const defaultExcluded = new Set(["node_modules"]);
   const lib = path.join(root, "lib");
-  if (fs.existsSync(lib)) walk(lib, true);
-  const scripts = path.join(root, "scripts");
-  if (fs.existsSync(scripts)) {
-    for (const entry of fs.readdirSync(scripts, { withFileTypes: true })) {
-      const full = path.join(scripts, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name !== "archive" && entry.name !== "node_modules") walk(full, true);
-      } else if (entry.isFile() && entry.name.endsWith(".js")) {
-        out.push(full);
-      }
-    }
-  }
+  if (fs.existsSync(lib)) walk(lib, defaultExcluded);
+  if (fs.existsSync(path.join(root, "scripts")))
+    walk(path.join(root, "scripts"), new Set(["node_modules", "archive"]));
   const test = path.join(root, "test");
-  if (fs.existsSync(test)) walk(test, true);
+  if (fs.existsSync(test)) walk(test, defaultExcluded);
   return out;
 }
 
@@ -134,24 +171,30 @@ export function resolveSpec(root: string, fromFile: string, spec: string): Resol
     );
   }
   for (const candidate of candidates) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile())
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      if (!isInsideRoot(root, candidate))
+        return { external: true, unresolved: false, file: null, spec };
       return { external: false, unresolved: false, file: candidate, spec };
+    }
   }
   return { external: false, unresolved: true, file: null, spec };
 }
 
 export function buildPlan(root: string, targetArgs: string[]): Plan {
+  const configErrors: string[] = [];
   const scope = scopeFiles(root);
   const scopeSet = new Set(scope);
   const targets = [];
   const missing = [];
+  const outOfScope = [];
   for (const arg of targetArgs) {
     const abs = path.resolve(root, arg);
     if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
       if (scopeSet.has(abs) && abs.endsWith(".js")) targets.push(abs);
+      else outOfScope.push(abs);
     } else if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
       for (const file of scope)
-        if (file.startsWith(`${abs}/`) || file.startsWith(`${abs}${path.sep}`)) targets.push(file);
+        if (toComparePath(file).startsWith(`${toComparePath(abs)}/`)) targets.push(file);
     } else {
       missing.push(abs);
     }
@@ -183,7 +226,15 @@ export function buildPlan(root: string, targetArgs: string[]): Plan {
 
     const renameMap: Record<string, string> = {};
     renameMap[file] = file.replace(/\.js$/, ".mts");
-    return { file, deps, blockedBy, unresolvedSpecs, unresolvedCount, renameMap };
+    return {
+      file,
+      deps,
+      blockedBy,
+      unresolvedSpecs,
+      unresolvedCount,
+      renameMap,
+      configFlags: [] as { kind: string; detail: string }[],
+    };
   });
 
   const renamedFiles = new Map(perTarget.map((t) => [t.file, t.renameMap[t.file]]));
@@ -213,6 +264,7 @@ export function buildPlan(root: string, targetArgs: string[]): Plan {
         newRaw: `require(${site.quote}${newSpec}${site.quote})`,
         spec: site.spec,
         newSpec,
+        targetFrom: resolved.file,
       });
     }
   }
@@ -220,16 +272,33 @@ export function buildPlan(root: string, targetArgs: string[]): Plan {
   const packageJsonEdits = (() => {
     const pkgPath = path.join(root, "package.json");
     if (!fs.existsSync(pkgPath)) return [];
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    const parsed = scriptValueSpans(root);
+    if (parsed.errors.length > 0) {
+      configErrors.push(...parsed.errors);
+      return [];
+    }
     const edits = [];
-    for (const [key, value] of Object.entries(pkg.scripts ?? {})) {
-      if (typeof value !== "string") continue;
-      let next = value;
+    for (const span of parsed.spans) {
+      const replacements = [];
+      let next = span.value;
       for (const [from, to] of renamedFiles) {
         const fromRel = path.relative(root, from).split(path.sep).join("/");
-        next = next.split(fromRel).join(path.relative(root, to).split(path.sep).join("/"));
+        const toRel = path.relative(root, to).split(path.sep).join("/");
+        const rewritten = replaceScriptPath(next, fromRel, toRel);
+        if (rewritten === null) continue;
+        replacements.push({ targetFrom: from, fromRel, toRel });
+        next = rewritten;
       }
-      if (next !== value) edits.push({ key, from: value, to: next });
+      if (replacements.length > 0)
+        edits.push({
+          key: span.key,
+          start: span.start,
+          end: span.end,
+          from: span.value,
+          to: next,
+          raw: parsed.text.slice(span.start, span.end),
+          replacements,
+        });
     }
     return edits;
   })();
@@ -237,20 +306,39 @@ export function buildPlan(root: string, targetArgs: string[]): Plan {
   const tsconfigEdits = (() => {
     const tsconfigPath = path.join(root, "tsconfig.json");
     if (!fs.existsSync(tsconfigPath)) return [];
-    const tsconfig = JSON.parse(fs.readFileSync(tsconfigPath, "utf8"));
-    const edits = [];
-    const includes = tsconfig.include ?? [];
-    for (let i = 0; i < includes.length; i += 1) {
-      const entry = includes[i];
-      const fromRoot = path.join(root, entry);
-      const renamed = renamedFiles.get(fromRoot);
-      if (renamed)
-        edits.push({
-          index: i,
-          from: entry,
-          to: path.relative(root, renamed).split(path.sep).join("/"),
-        });
+    const parsed = parseJsoncFile(root, "tsconfig.json");
+    if (parsed.errors.length > 0) {
+      configErrors.push(...parsed.errors);
+      return [];
     }
+    if (renamedFiles.size > 0 && rootOwnsNoListEntries(parsed.text)) {
+      configErrors.push(
+        "tsconfig.json extends a base config and owns no include or files entries; the tool cannot prove the renamed file stays covered, review the base config",
+      );
+      return [];
+    }
+    const edits = [];
+    const coverageFlags = new Map<string, { kind: string; detail: string }[]>();
+    for (const [from, to] of renamedFiles) {
+      const fromRel = path.relative(root, from).split(path.sep).join("/");
+      const toRel = path.relative(root, to).split(path.sep).join("/");
+      const exactEdits = configEditsFor(root, parsed.text, fromRel, ".mts");
+      for (const span of exactEdits) edits.push({ ...span, targetFrom: from });
+      if (exactEdits.length > 0) continue;
+      const entries = configListEntries(parsed.text);
+      const fromAbs = toComparePath(path.join(root, fromRel));
+      const toAbs = toComparePath(path.join(root, toRel));
+      const coversFrom = entries.filter((entry) => includeMatcher(entry, root).test(fromAbs));
+      if (coversFrom.length === 0) continue;
+      if (entries.some((entry) => includeMatcher(entry, root).test(toAbs))) continue;
+      coverageFlags.set(from, [
+        {
+          kind: "config-excluded",
+          detail: `${toRel} is not matched by tsconfig.json after the rename (review: ${coversFrom.join(", ")})`,
+        },
+      ]);
+    }
+    for (const t of perTarget) t.configFlags.push(...(coverageFlags.get(t.file) ?? []));
     return edits;
   })();
 
@@ -263,6 +351,8 @@ export function buildPlan(root: string, targetArgs: string[]): Plan {
     consumerFlags,
     packageJsonEdits,
     tsconfigEdits,
+    configErrors,
     missing,
+    outOfScope,
   };
 }

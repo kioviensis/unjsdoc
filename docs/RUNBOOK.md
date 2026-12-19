@@ -32,7 +32,7 @@ Green means: the tool, the phase-0 config, and the pipeline work end to end. The
 - The tool computes require-DAG levels; a batch is one level slice, ≤ ~30 files. Leaf modules (required by many, requiring nothing) go first.
 - Files not yet in the root tsconfig `include` must be added **while still `.js`** and made typecheck-green first (the checkJs baseline). This is where genuine typing work happens; the tool does not invent types.
 - Per batch: pipeline steps 1–4 from DESIGN (plan → baseline green → write → checks → one commit).
-- CLI entry points that docs invoke by path migrate with their level; the tool rewrites `package.json` script strings, and the report lists doc references for a manual sweep (README files, guides — command examples only; the operator reviews the diff).
+- CLI entry points that docs invoke by path migrate with their level; the tool rewrites `package.json` script strings; doc references (README files, guides — command examples) are not reported and stay for the phase-4 manual sweep.
 
 ## Phase 2 — scripts/
 
@@ -46,7 +46,7 @@ Same procedure. Extra care: files spawned by check scripts — check lists that 
 
 ## Phase 4 — closeout
 
-1. Manual sweep of doc references (the report's accumulated list).
+1. Manual doc sweep: search the tree yourself for references to the renamed files (README, docs, build scripts, comments); the tool rewrites only code requires, `package.json` script strings, and `tsconfig.json` include entries, and it produces no doc-reference report.
 2. Remove the tool from devDependencies — the campaign is complete and this runbook is the record.
 3. Publishing, when the package ships a `bin` or is consumed from `node_modules`: Node refuses to execute `.mts` files inside `node_modules`, so the published output must be type-stripped to plain `.mjs`.
    - Build step: strip the sources into `dist/` with `stripTypeScriptTypes` from `node:module` and rewrite intra-package specifiers; run it from `prepack` so `npm pack` always builds first.

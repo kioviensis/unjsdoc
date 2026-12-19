@@ -3,6 +3,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import ts from "typescript";
 import { transformSyntaxCore } from "./transform.mts";
+import { configEditsFor, applyTextEdits, parseConfigTextCached, rootOwnsNoListEntries } from "./jsonc.mts";
+import { hasNodeModulesSegment, hasScriptPathToken, includeMatcher, isInsideRoot, relPath, toComparePath } from "./paths.mts";
+import { preflightGitMoves } from "./rename.mts";
+import { TS_MODE_BLOCKING_KINDS, addFlag } from "./flag-kinds.mts";
+import { formatDiagnostic, runProof } from "./proof.mts";
 
 export type Flag = import("./transform.mts").Flag;
 
@@ -43,8 +48,8 @@ export interface TsConfigEdit {
   end: number;
   from: string;
   to: string;
+  raw: string;
 }
-
 export interface TsWrite {
   from: string;
   to: string;
@@ -65,12 +70,7 @@ export interface TsPlan {
   missing: string[];
 }
 
-const HARD_FLAG_KINDS = new Set([
-  "destination-exists",
-  "config-excluded",
-  "outside-project",
-  "not-js",
-]);
+const HARD_FLAG_KINDS = new Set(TS_MODE_BLOCKING_KINDS);
 
 const AMBIGUOUS_SIBLING_EXTS = new Set([".tsx", ".jsx", ".mjs", ".cjs", ".json", ".css"]);
 
@@ -90,17 +90,7 @@ function ambiguousSiblings(file: string): string[] {
   return out.sort();
 }
 
-function relPath(root: string, abs: string): string {
-  return path.relative(root, abs).split(path.sep).join("/");
-}
-
-function formatDiagnostic(diag: ts.Diagnostic, root: string): string {
-  if (diag.file) {
-    const pos = diag.file.getLineAndCharacterOfPosition(diag.start ?? 0);
-    return `${relPath(root, diag.file.fileName)}:${pos.line + 1}:${pos.character + 1} TS${diag.code} ${ts.flattenDiagnosticMessageText(diag.messageText, " ")}`;
-  }
-  return `tsconfig.json TS${diag.code} ${ts.flattenDiagnosticMessageText(diag.messageText, " ")}`;
-}
+type ResolveResult = { external: boolean; unresolved: boolean; file: string | null; alias: boolean };
 
 function makeResolver(root: string, options: ts.CompilerOptions) {
   const host: ts.ModuleResolutionHost = {
@@ -110,10 +100,16 @@ function makeResolver(root: string, options: ts.CompilerOptions) {
     directoryExists: (dir) => fs.existsSync(dir) && fs.statSync(dir).isDirectory(),
     getCurrentDirectory: () => root,
   };
-  const resolve = (
-    fromFile: string,
-    spec: string,
-  ): { external: boolean; unresolved: boolean; file: string | null; alias: boolean } => {
+  const memo = new Map<string, ResolveResult>();
+  const resolve = (fromFile: string, spec: string): ResolveResult => {
+    const key = `${fromFile}|${spec}`;
+    const cached = memo.get(key);
+    if (cached) return cached;
+    const result = resolveUncached(fromFile, spec);
+    memo.set(key, result);
+    return result;
+  };
+  const resolveUncached = (fromFile: string, spec: string): ResolveResult => {
     const result = ts.resolveModuleName(spec, fromFile, options, host);
     const resolvedFile = result.resolvedModule?.resolvedFileName ?? null;
     if (!resolvedFile) {
@@ -121,9 +117,11 @@ function makeResolver(root: string, options: ts.CompilerOptions) {
         return { external: false, unresolved: true, file: null, alias: false };
       return { external: true, unresolved: false, file: null, alias: false };
     }
+    if (!isInsideRoot(root, resolvedFile))
+      return { external: true, unresolved: false, file: null, alias: false };
     if (!spec.startsWith(".")) {
-      const isPackage = resolvedFile.split(path.sep).includes("node_modules");
-      if (isPackage) return { external: true, unresolved: false, file: null, alias: false };
+      if (hasNodeModulesSegment(resolvedFile))
+        return { external: true, unresolved: false, file: null, alias: false };
       return { external: false, unresolved: false, file: resolvedFile, alias: true };
     }
     return { external: false, unresolved: false, file: resolvedFile, alias: false };
@@ -189,7 +187,7 @@ function isEsmSyntax(text: string): boolean {
   return ts.isExternalModule(sf);
 }
 
-const NOCHECK_RE = /^\s*(?:\/\/|\/\*\*)[ \t]*@ts-nocheck\b/m;
+const NOCHECK_RE = /^[ \t]*\/\/\/?[ \t]*@ts-nocheck\b/m;
 
 function hasNocheck(text: string): boolean {
   return NOCHECK_RE.test(text);
@@ -206,38 +204,6 @@ function bundlerSpec(fromFile: string, resolvedFile: string): string {
 
 function nodenextSpec(fromFile: string, resolvedFile: string): string {
   return relSpecFrom(fromFile, resolvedFile).replace(/\.(?:ts|tsx)$/, ".js");
-}
-
-function pathToRegExp(abs: string): RegExp {
-  const escaped = abs.replace(/[.+^${}()|[\]\\]/g, (ch) => `\\${ch}`);
-  let out = "";
-  let i = 0;
-  while (i < escaped.length) {
-    const ch = escaped[i];
-    if (ch === "*" && escaped[i + 1] === "*") {
-      const hasSlash = escaped[i + 2] === "/";
-      out += hasSlash ? "(?:[^/]+/)*" : ".*";
-      i += hasSlash ? 3 : 2;
-    } else if (ch === "*") {
-      out += "[^/]*";
-      i += 1;
-    } else if (ch === "?") {
-      out += "[^/]";
-      i += 1;
-    } else {
-      out += ch;
-      i += 1;
-    }
-  }
-  return new RegExp(`^${out}$`);
-}
-
-function includeMatcher(pattern: string, root: string): RegExp {
-  const abs = path.isAbsolute(pattern) ? pattern : path.join(root, pattern);
-  if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
-    return new RegExp(`^${abs.replace(/[.+^${}()|[\]\\]/g, "\\$&")}/.+$`);
-  }
-  return pathToRegExp(abs);
 }
 
 function parseConfigReal(root: string): {
@@ -279,6 +245,16 @@ function validateProject(
   const options = parsed.options;
 
   const errors: string[] = [];
+  if (
+    parsed.fileNames.length === 0 &&
+    parsed.projectReferences &&
+    parsed.projectReferences.length > 0
+  ) {
+    errors.push(
+      "tsconfig.json is solution-style (files: [] plus references); --ts needs a config that checks the sources itself",
+    );
+    return { mode: null, moduleInfo: "", errors };
+  }
   if (parsed.fileNames.length === 0) errors.push("tsconfig.json includes no source files");
   if (options.allowJs !== true) errors.push("allowJs must be enabled in tsconfig.json");
   if (options.checkJs !== true) errors.push("checkJs must be enabled in tsconfig.json");
@@ -316,166 +292,16 @@ function nearestPkgType(dir: string, root: string): "module" | "commonjs" | null
   for (;;) {
     const pkg = path.join(current, "package.json");
     if (fs.existsSync(pkg)) {
-      const parsed = JSON.parse(fs.readFileSync(pkg, "utf8"));
-      return parsed.type === "module" ? "module" : "commonjs";
+      try {
+        const parsed = JSON.parse(fs.readFileSync(pkg, "utf8"));
+        return parsed.type === "module" ? "module" : "commonjs";
+      } catch {
+        return null;
+      }
     }
     if (current === root || path.dirname(current) === current) return null;
     current = path.dirname(current);
   }
-}
-
-function collectErrors(program: ts.Program, root: string): TsDiag[] {
-  const out: TsDiag[] = [];
-  for (const diag of ts.getPreEmitDiagnostics(program)) {
-    if (diag.category !== ts.DiagnosticCategory.Error) continue;
-    const file = diag.file?.fileName ?? "";
-    const pos = diag.file?.getLineAndCharacterOfPosition(diag.start ?? 0);
-    out.push({
-      file: file ? relPath(root, file) : "tsconfig.json",
-      line: pos ? pos.line + 1 : 0,
-      col: pos ? pos.character + 1 : 0,
-      code: diag.code,
-      message: ts.flattenDiagnosticMessageText(diag.messageText, " "),
-      key: `${file}|${diag.code}|${diag.start ?? 0}`,
-    });
-  }
-  return out;
-}
-
-function compileBaseline(root: string, parsed: ts.ParsedCommandLine): TsDiag[] {
-  const options = { ...parsed.options, noEmit: true, noCheck: false };
-  const program = ts.createProgram({ rootNames: parsed.fileNames, options });
-  return collectErrors(program, root);
-}
-
-function compileProposed(
-  root: string,
-  editedText: string,
-  overlay: Map<string, string>,
-  removed: Set<string>,
-): { fileNames: string[]; diags: TsDiag[] } {
-  const configPath = path.join(root, "tsconfig.json");
-
-  const errors: string[] = [];
-
-  const configHost: ts.ParseConfigFileHost = {
-    useCaseSensitiveFileNames: true,
-    readDirectory: (dir, extensions, excludes, includes, depth) => {
-      const real = ts.sys.readDirectory(dir, extensions, excludes, includes, depth);
-      const kept = real.filter((f) => !removed.has(f) && !overlay.has(f));
-      const includeRes = (includes ?? []).map((p) => includeMatcher(p, root));
-      const excludeRes = (excludes ?? []).map((p) => includeMatcher(p, root));
-      for (const file of overlay.keys()) {
-        if (!includeRes.some((re) => re.test(file))) continue;
-        if (excludeRes.some((re) => re.test(file))) continue;
-        if (extensions && extensions.length > 0 && !extensions.includes(path.extname(file)))
-          continue;
-        kept.push(file);
-      }
-      return kept;
-    },
-    fileExists: (file) => overlay.has(file) || (fs.existsSync(file) && fs.statSync(file).isFile()),
-    readFile: (file) => {
-      if (file === configPath) return editedText;
-      const text = overlay.get(file);
-      if (text !== undefined) return text;
-      return fs.existsSync(file) && fs.statSync(file).isFile()
-        ? fs.readFileSync(file, "utf8")
-        : undefined;
-    },
-    getCurrentDirectory: () => root,
-    onUnRecoverableConfigFileDiagnostic: (diag) => {
-      errors.push(formatDiagnostic(diag, root));
-    },
-  };
-  const reparsed = ts.getParsedCommandLineOfConfigFile(configPath, {}, configHost);
-  if (!reparsed) return { fileNames: [], diags: errors.map(toTsDiag) };
-  const options = { ...reparsed.options, noEmit: true, noCheck: false };
-  const baseHost = ts.createCompilerHost(options, false);
-
-  const host: ts.CompilerHost = {
-    getSourceFile: (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
-      const text = overlay.get(fileName);
-      if (text !== undefined)
-        return ts.createSourceFile(fileName, text, languageVersionOrOptions, true);
-      if (removed.has(fileName)) return undefined;
-      return baseHost.getSourceFile(
-        fileName,
-        languageVersionOrOptions,
-        onError,
-        shouldCreateNewSourceFile,
-      );
-    },
-    writeFile: () => {},
-    fileExists: (file) => overlay.has(file) || (fs.existsSync(file) && fs.statSync(file).isFile()),
-    readFile: (file) => {
-      const text = overlay.get(file);
-      if (text !== undefined) return text;
-      return fs.existsSync(file) && fs.statSync(file).isFile()
-        ? fs.readFileSync(file, "utf8")
-        : undefined;
-    },
-    directoryExists: (dir) => fs.existsSync(dir) && fs.statSync(dir).isDirectory(),
-    getDirectories: (dir) => baseHost.getDirectories?.(dir) ?? [],
-    readDirectory: (dir, extensions, excludes, includes, depth) => [
-      ...configHost.readDirectory(dir, extensions, excludes, includes, depth),
-    ],
-    realpath: (p) => (overlay.has(p) ? p : baseHost.realpath ? baseHost.realpath(p) : p),
-    getCurrentDirectory: () => root,
-    useCaseSensitiveFileNames: () => true,
-    getCanonicalFileName: (f) => baseHost.getCanonicalFileName(f),
-    getDefaultLibFileName: (o) => baseHost.getDefaultLibFileName(o),
-    getNewLine: () => baseHost.getNewLine(),
-  };
-  const program = ts.createProgram({ rootNames: reparsed.fileNames, options, host });
-  const diags = [...errors.map(toTsDiag), ...collectErrors(program, root)];
-  return { fileNames: reparsed.fileNames, diags };
-}
-
-function toTsDiag(message: string): TsDiag {
-  return { file: "tsconfig.json", line: 0, col: 0, code: 0, message, key: `config|0|${message}` };
-}
-
-function applyTextEdits(configText: string, edits: TsConfigEdit[]): string {
-  let out = configText;
-  for (const edit of [...edits].sort((a, b) => b.start - a.start)) {
-    out = out.slice(0, edit.start) + JSON.stringify(edit.to) + out.slice(edit.end);
-  }
-  return out;
-}
-
-/**
- * Entries from include or files that exactly name fromRel, spelled with or without a leading "./" or as an absolute path.
- */
-function configEditsFor(root: string, configText: string, fromRel: string): TsConfigEdit[] {
-  const configPath = path.join(root, "tsconfig.json");
-  const sf = ts.parseJsonText(configPath, configText);
-
-  const edits: TsConfigEdit[] = [];
-  for (const stmt of sf.statements) {
-    const obj = stmt.expression;
-    if (!ts.isObjectLiteralExpression(obj)) continue;
-    for (const prop of obj.properties) {
-      if (!ts.isPropertyAssignment(prop)) continue;
-      const name = prop.name.getText(sf);
-      if (name !== `"include"` && name !== `"files"`) continue;
-      if (!ts.isArrayLiteralExpression(prop.initializer)) continue;
-      for (const el of prop.initializer.elements) {
-        if (!ts.isStringLiteral(el)) continue;
-        const norm = el.text.startsWith("./") ? el.text.slice(2) : el.text;
-        const matches =
-          norm === fromRel || (path.isAbsolute(norm) && norm === path.join(root, fromRel));
-        if (!matches) continue;
-        edits.push({
-          start: el.getStart(sf),
-          end: el.end,
-          from: el.text,
-          to: el.text.replace(/\.js$/, ".ts"),
-        });
-      }
-    }
-  }
-  return edits;
 }
 
 /**
@@ -487,10 +313,10 @@ function entriesCoveringTo(
   fromRel: string,
   toRel: string,
 ): string[] {
-  const edits = configEditsFor(root, configText, fromRel);
+  const edits = configEditsFor(root, configText, fromRel, ".ts");
   const editedByStart = new Map(edits.map((e) => [e.start, e.to]));
   const configPath = path.join(root, "tsconfig.json");
-  const sf = ts.parseJsonText(configPath, configText);
+  const sf = parseConfigTextCached(configPath, configText);
 
   const out: string[] = [];
   for (const stmt of sf.statements) {
@@ -504,7 +330,8 @@ function entriesCoveringTo(
       for (const el of prop.initializer.elements) {
         if (!ts.isStringLiteral(el)) continue;
         const text = editedByStart.get(el.getStart(sf)) ?? el.text;
-        if (includeMatcher(text, root).test(path.join(root, toRel))) out.push(el.text);
+        if (includeMatcher(text, root).test(toComparePath(path.join(root, toRel))))
+          out.push(el.text);
       }
     }
   }
@@ -516,7 +343,7 @@ function entriesCoveringTo(
  */
 function entriesMatchingRel(root: string, configText: string, rel: string): string[] {
   const configPath = path.join(root, "tsconfig.json");
-  const sf = ts.parseJsonText(configPath, configText);
+  const sf = parseConfigTextCached(configPath, configText);
 
   const out: string[] = [];
   for (const stmt of sf.statements) {
@@ -529,22 +356,47 @@ function entriesMatchingRel(root: string, configText: string, rel: string): stri
       if (!ts.isArrayLiteralExpression(prop.initializer)) continue;
       for (const el of prop.initializer.elements) {
         if (!ts.isStringLiteral(el)) continue;
-        if (includeMatcher(el.text, root).test(path.join(root, rel))) out.push(el.text);
+        if (includeMatcher(el.text, root).test(toComparePath(path.join(root, rel))))
+          out.push(el.text);
       }
     }
   }
   return out;
 }
 
-function trunc(detail: string): string {
-  return detail.length > 90 ? `${detail.slice(0, 87)}...` : detail;
-}
-
-function addFlag(target: TsModeTarget, flag: Flag) {
-  const dup = target.flags.some(
-    (f) => f.kind === flag.kind && (f.detail ?? "") === (flag.detail ?? ""),
-  );
-  if (!dup) target.flags.push(flag);
+function worktreeSourceFiles(root: string): string[] {
+  const out: string[] = [];
+  const visited = new Set([fs.realpathSync(root)]);
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      let isFile = entry.isFile();
+      let isDir = entry.isDirectory();
+      if (entry.isSymbolicLink()) {
+        let st = null;
+        try {
+          st = fs.statSync(full);
+        } catch {
+          continue;
+        }
+        isFile = st.isFile();
+        isDir = st.isDirectory();
+        if (isDir) {
+          const real = fs.realpathSync(full);
+          if (visited.has(real)) continue;
+          visited.add(real);
+        }
+      }
+      if (isDir) {
+        if (entry.name === "node_modules" || entry.name === ".git") continue;
+        walk(full);
+      } else if (isFile && /\.(?:js|jsx|mjs|cjs|ts|tsx)$/.test(entry.name)) {
+        out.push(toComparePath(full));
+      }
+    }
+  };
+  walk(root);
+  return out;
 }
 
 export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<string>): TsPlan {
@@ -576,8 +428,9 @@ export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<
   plan.mode = validation.mode;
   plan.moduleInfo = validation.moduleInfo;
   const configText = config.text;
+  const rootOwnsLists = !rootOwnsNoListEntries(configText);
   const candidates = parsed.fileNames.filter(
-    (f) => f.endsWith(".js") && !f.includes(`${path.sep}node_modules${path.sep}`),
+    (f) => f.endsWith(".js") && !hasNodeModulesSegment(f),
   );
   const resolver = makeResolver(root, parsed.options);
 
@@ -587,13 +440,13 @@ export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<
   const targets: TsModeTarget[] = [];
   const targetFiles = new Set();
   for (const arg of targetArgs) {
-    const abs = path.resolve(root, arg);
+    const abs = toComparePath(path.resolve(root, arg));
     if (!fs.existsSync(abs)) {
       plan.missing.push(abs);
       continue;
     }
     if (fs.statSync(abs).isFile()) {
-      if (!candidates.includes(abs)) {
+      if (!candidates.some((c) => toComparePath(c) === abs)) {
         const target = {
           file: abs,
           to: abs.replace(/\.js$/, ".ts"),
@@ -624,7 +477,7 @@ export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<
       }
     } else {
       for (const file of candidates) {
-        if (!file.startsWith(`${abs}${path.sep}`)) continue;
+        if (!toComparePath(file).startsWith(`${abs}/`)) continue;
         if (targetFiles.has(file)) continue;
         targetFiles.add(file);
         targets.push({
@@ -663,7 +516,7 @@ export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<
     }
     const fromRel = relPath(root, target.file);
     const toRel = relPath(root, target.to);
-    if (entriesCoveringTo(root, configText, fromRel, toRel).length === 0) {
+    if (rootOwnsLists && entriesCoveringTo(root, configText, fromRel, toRel).length === 0) {
       const coversFrom = entriesMatchingRel(root, configText, fromRel);
       addFlag(target, {
         kind: "config-excluded",
@@ -748,85 +601,26 @@ export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<
 
   const proofCandidates: TsModeTarget[] = targets.filter((t) => t.status === "ready");
 
-  const accepted: TsModeTarget[] = [];
-  const expectedKeys = new Set();
-  if (proofCandidates.length > 0) {
-    const baseline = compileBaseline(root, parsed);
-    plan.baselineDiagnostics = baseline;
-    if (baseline.length === 0) {
-      const attempt = (batch: TsModeTarget[]): { live: TsModeTarget[]; newErrors: TsDiag[] } => {
-        const active = [...accepted, ...batch];
-        const edits = active.flatMap((t) =>
-          configEditsFor(root, configText, relPath(root, t.file)),
-        );
-        const editedText = applyTextEdits(configText, edits);
-        const overlay = new Map(
-          active.map((t) => {
-            if (t.newText === undefined)
-              throw new Error(
-                `internal: proof candidate ${relPath(root, t.file)} has no transformed text`,
-              );
-            return [t.to, t.newText];
-          }),
-        );
-        const removed = new Set(active.map((t) => t.file));
-        const result = compileProposed(root, editedText, overlay, removed);
-        for (const t of batch) {
-          if (result.fileNames.includes(t.to)) continue;
-          if (t.flags.some((f) => f.kind === "config-excluded")) continue;
-          addFlag(t, {
-            kind: "config-excluded",
-            detail: `${relPath(root, t.to)} was matched before the rename but the compiled program dropped it`,
-          });
-          t.status = "flagged";
-        }
-        const live = batch.filter((t) => t.status === "ready");
-        return { live, newErrors: result.diags.filter((d) => !expectedKeys.has(d.key)) };
-      };
-      const batchResult = attempt(proofCandidates);
-      if (batchResult.newErrors.length === 0) {
-        accepted.push(...batchResult.live);
-      } else {
-        for (const t of proofCandidates) {
-          if (t.status !== "ready") continue;
-          const single = attempt([t]);
-          if (single.newErrors.length === 0) {
-            accepted.push(t);
-            continue;
-          }
-          if (allowFlags.has("residual-typing")) {
-            for (const e of single.newErrors) expectedKeys.add(e.key);
-            if (!t.allowedKinds.includes("residual-typing")) t.allowedKinds.push("residual-typing");
-            accepted.push(t);
-            continue;
-          }
-          for (const e of single.newErrors) {
-            addFlag(t, {
-              kind: "residual-typing",
-              detail: trunc(`${e.file}:${e.line}:${e.col} TS${e.code} ${e.message}`),
-            });
-          }
-          t.status = "flagged";
-        }
-      }
-    } else {
-      for (const t of proofCandidates) {
-        t.status = "blocked";
-      }
-    }
-  }
+  const { accepted, baselineDiagnostics } = runProof({
+    root,
+    parsed,
+    configText,
+    candidates: proofCandidates,
+    allowFlags,
+  });
+  plan.baselineDiagnostics = baselineDiagnostics;
 
   for (const t of accepted) {
     t.status = t.allowedKinds.length > 0 ? "ready-starred" : "ready";
     plan.writes.push({ from: t.file, to: t.to, newText: t.newText ?? "" });
-    plan.configEdits.push(...configEditsFor(root, configText, relPath(root, t.file)));
+    plan.configEdits.push(...configEditsFor(root, configText, relPath(root, t.file), ".ts"));
   }
 
   const acceptedFroms = new Set(accepted.map((t) => t.file));
   if (plan.mode === "bundler" && acceptedFroms.size > 0) {
-    const targetSet = new Set(targets.map((t) => t.file));
-    for (const file of parsed.fileNames) {
-      if (!/\.(?:js|jsx|ts|tsx|mjs|cjs)$/.test(file) || targetSet.has(file)) continue;
+    const targetSet = new Set(targets.map((t) => toComparePath(t.file)));
+    for (const file of worktreeSourceFiles(root)) {
+      if (targetSet.has(file)) continue;
       const text = fs.readFileSync(file, "utf8");
       let count = 0;
 
@@ -851,12 +645,19 @@ export function buildTsPlan(root: string, targetArgs: string[], allowFlags: Set<
 
   const pkgPath = path.join(root, "package.json");
   if (acceptedFroms.size > 0 && fs.existsSync(pkgPath)) {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    for (const [key, value] of Object.entries(pkg.scripts ?? {})) {
-      if (typeof value !== "string") continue;
-      for (const from of acceptedFroms) {
-        const fromRel = relPath(root, from);
-        if (value.includes(fromRel)) plan.scriptFlags.push({ key, reference: fromRel });
+    let pkg = null;
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    } catch (err) {
+      plan.configErrors.push(`package.json is not valid JSON: ${(err as Error).message}`);
+    }
+    if (pkg) {
+      for (const [key, value] of Object.entries(pkg.scripts ?? {})) {
+        if (typeof value !== "string") continue;
+        for (const from of acceptedFroms) {
+          const fromRel = relPath(root, from);
+          if (hasScriptPathToken(value, fromRel)) plan.scriptFlags.push({ key, reference: fromRel });
+        }
       }
     }
   }
@@ -873,40 +674,33 @@ export function applyTsWrites({
   writes: TsWrite[];
   configEdits: TsConfigEdit[];
 }) {
-  for (const write of writes) {
-    if (!fs.existsSync(write.from))
-      throw new Error(`preflight failed: ${relPath(root, write.from)} does not exist`);
-    if (fs.existsSync(write.to))
-      throw new Error(`preflight failed: ${relPath(root, write.to)} already exists`);
-    const tracked = execFileSync("git", ["ls-files", "--", write.from], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    if (tracked.trim() === "")
-      throw new Error(`preflight failed: ${relPath(root, write.from)} is not tracked by git`);
-    try {
-      execFileSync("git", ["mv", "--dry-run", write.from, write.to], {
-        cwd: root,
-        encoding: "utf8",
-        stdio: ["ignore", "ignore", "pipe"],
-      });
-    } catch (err) {
-      const e = err as { stderr?: Buffer | string; message?: string };
-      const why = String(e.stderr ?? e.message ?? err).trim();
-      throw new Error(
-        `preflight failed: git mv ${relPath(root, write.from)} ${relPath(root, write.to)}: ${why}`,
-      );
+  preflightGitMoves(root, writes);
+  if (configEdits.length > 0) {
+    const configPath = path.join(root, "tsconfig.json");
+    const configText = fs.readFileSync(configPath, "utf8");
+    for (const edit of configEdits) {
+      const current = configText.slice(edit.start, edit.end);
+      if (current !== edit.raw)
+        throw new Error(
+          `write failed: tsconfig.json changed since the plan was built (expected ${JSON.stringify(edit.from)}, found ${JSON.stringify(current)})`,
+        );
     }
   }
-  for (const write of writes) {
-    execFileSync("git", ["mv", write.from, write.to], {
-      cwd: root,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-  }
+  for (const write of writes) fs.renameSync(write.from, write.to);
   for (const write of writes) fs.writeFileSync(write.to, write.newText);
   if (configEdits.length > 0) {
     const configPath = path.join(root, "tsconfig.json");
     fs.writeFileSync(configPath, applyTextEdits(fs.readFileSync(configPath, "utf8"), configEdits));
   }
+
+  const stagePaths = new Set<string>();
+  for (const write of writes) {
+    stagePaths.add(write.from);
+    stagePaths.add(write.to);
+  }
+  if (configEdits.length > 0) stagePaths.add(path.join(root, "tsconfig.json"));
+  execFileSync("git", ["add", "--", ...stagePaths], {
+    cwd: root,
+    stdio: ["ignore", "ignore", "pipe"],
+  });
 }

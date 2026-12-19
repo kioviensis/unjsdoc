@@ -4,7 +4,9 @@ Converts a project's JSDoc-typed CommonJS `.js` files to `.mts` (ESM TypeScript)
 
 The campaign procedure lives in [RUNBOOK.md](./RUNBOOK.md). This file is the tool.
 
-## Why .mts and not .ts — verified evidence
+<a id="probe-tables"></a>
+
+## Why .mts and not .ts — verified evidence (probe tables)
 
 Every probe below ran on one machine before the tool was built: Node v22.23.3, TypeScript 5.9.3, and TypeScript 7.0.2 (native preview) where a row says TS7.
 
@@ -28,7 +30,7 @@ The `.ts` probe evidence for the other repository shape lives in the [`--ts` mod
 
 ## The `--ts` mode
 
-`--ts` serves the other repository shape: sources never run on bare Node, so the `.mts` guarantees are unnecessary and `.ts` is the native extension. The input contract is the same JSDoc-typed CommonJS; the output is typed ESM `.ts`. `lib/ts-mode.mjs` owns the planner and the proof. The syntax transform is shared: `transformSyntaxCore` in `lib/transform.mjs` takes a resolver and an import-specifier formatter, and the `.mts` path keeps its own probe unchanged.
+`--ts` serves the other repository shape: sources never run on bare Node, so the `.mts` guarantees are unnecessary and `.ts` is the native extension. The input contract is the same JSDoc-typed CommonJS; the output is typed ESM `.ts`. `lib/ts-mode.mts` owns the planner and the proof. The syntax transform is shared: `transformSyntaxCore` in `lib/transform.mts` takes a resolver and an import-specifier formatter, and the `.mts` path keeps its own probe unchanged.
 
 Two configurations, detected from the effective root `tsconfig.json` (JSONC and `extends` included):
 
@@ -42,11 +44,11 @@ The proof is project-wide and differential, and replaces the per-file probe:
 1. Baseline: the original project compiles with its own effective settings plus `noEmit`. Any error blocks all writes for the run, every candidate is reported blocked with a baseline reason, and no target reports `READY`.
 2. Proposed: a compiler host overlays the approved `.ts` files in memory and stops seeing their `.js` sources. Only targets the transform accepted enter the proof, so a rejected file is never compiled as a virtual `.ts` file. Config discovery reads the edited `tsconfig.json` text; the JSONC edits come from AST token positions, so comments, globs, and the original entry spelling, including a leading `./`, survive. The config is reparsed through the same virtual view, and each output must be inside the checked program, otherwise the target is flagged `config-excluded` with the entry that needs to change. The coverage check is static and runs before the transform, so a dropped output never reaches the proof.
 3. The proposed program compiles with `noEmit`. Every error that is not already expected becomes a `residual-typing` flag on the candidate, carrying the original diagnostic code, including errors in unchanged consumers.
-4. Acceptance tries the full batch first. On failure, candidates are retried one by one in path order against the accepted set, so one broken file never blocks an independent one. `--allow-flags=residual-typing` accepts a candidate anyway and records its errors as expected, reported `READY*`. `READY`, config edits, and writes all derive from the same accepted set.
+4. Acceptance tries the full batch first. On failure, errors sitting on candidate files mark their files as suspects: the suspects settle recursively and the rest re-proves as one batch, so one broken file never blocks an independent one, and every acceptance follows a clean compile of exactly the accepted set. `--allow-flags=residual-typing` accepts a candidate anyway and records its errors as expected, reported `READY*`. `READY`, config edits, and writes all derive from the same accepted set.
 
 References stay put: existing consumers are never rewritten, and the consumer scan covers `.js`, `.ts`, `.jsx`, and `.tsx` files. Extensionless requires keep resolving to `.ts` in bundler mode, and nodenext generated specifiers already name emitted files. Built-ins and packages convert to imports like `import path from "node:path"`, so no `require` call survives in the output. Explicit `.js` references to a renamed file are flagged, because `tsc` and esbuild map `./leaf.js` to `leaf.ts` but Node's ESM loader does not. Before a rename is approved in bundler mode, same-stem siblings (`leaf.jsx` next to `leaf.js`) are flagged as `ambiguous-path`, because extensionless resolution can move from the sibling to the renamed file. `package.json` script strings that name a renamed source are reported, not rewritten.
 
-Writes preflight every move with `git mv --dry-run` before the first rename, so a conflicted or rejected source aborts the whole batch instead of leaving a half-applied one, then rename, write the transformed content, and apply the config text edits from the same plan the proof checked.
+Writes preflight the whole batch in two git calls before the first rename (one `ls-files` for tracked sources, one `status --porcelain` for unmerged ones, both with `core.quotePath=false` so non-ascii paths compare raw), so an untracked, conflicted, or rejected source aborts the batch instead of leaving a half-applied one. Then rename, write the transformed content, apply the config text edits from the same plan the proof checked, and stage only the renamed pairs, the rewritten consumers, and the touched configs in one `git add`.
 
 Evidence for the mode, probed with TypeScript 5.9.3, esbuild 0.28.2, Node v22.23.3:
 
@@ -59,7 +61,7 @@ Evidence for the mode, probed with TypeScript 5.9.3, esbuild 0.28.2, Node v22.23
 | `require("./leaf.js")` with `leaf.ts` present | `tsc` and esbuild resolve it to `leaf.ts`, Node's ESM loader does not | explicit `.js` references to renamed files are flagged |
 | `@callback` typedef left as a comment | the transformed annotation names an unknown type, TS2304 | reported as `residual-typing`, the file stays `.js` |
 | `require("./leaf")` with `leaf.jsx` and `leaf.js` both present, bundler mode | esbuild loads `leaf.jsx`; after the rename of `leaf.js` to `leaf.ts` it loads `leaf.ts` | same-stem siblings are flagged before a rename is approved |
-| a merge-conflicted file in the worktree | `git ls-files` reports it as tracked while `git mv` refuses it | every move is preflighted with `git mv --dry-run` before the first rename |
+| a merge-conflicted file in the worktree | `git ls-files` reports it as tracked while a rename would splice the markers | the batched preflight checks tracked and unmerged state in two git calls before the first rename |
 | esbuild bundle of the fixture at every stage: all `.js`, mixed, fully migrated | identical output and runtime result | the mixed-module build contract holds |
 
 ## Scope
@@ -73,7 +75,7 @@ bin/unjsdoc.mts     CLI; owns the plan report, summary, and flag report
 lib/plan.mts        require-DAG levels, rename map, rewrite plan
 lib/transform.mts   shared JSDoc → TS syntax transform; the .mts strictness probe
 lib/ts-mode.mts     --ts planner, project-wide differential proof, writes
-lib/rename.mts      git mv + write transformed content
+lib/rename.mts      preflight + rename + write transformed content
 lib/node-types.mts  locate the shipped @types/node for the probe
 test/*.test.mts     rule fixtures, differential checks, end-to-end fixtures
 docs/DESIGN.md docs/RUNBOOK.md
@@ -92,7 +94,7 @@ unjsdoc --ts [--write] <paths...>   # ESM .ts output for bundler or type-module 
 ```
 
 - Targets are files or directories; the tool intersects them with the bottom-up rule: a file whose dependencies are not yet `.mts` is reported `blocked`, not migrated.
-- `--write` performs per file: `git mv x.js x.mts`, then writes the transformed content to the new path (rename detection stays clean).
+- `--write` performs per file: rename `x.js` to `x.mts`, then write the transformed content to the new path; the batch is staged once and rename detection stays clean.
 - Exit non-zero if any flag-level residue is unhandled; `--allow-flags` lists flag ids to accept for this batch.
 - With `--ts`, unsupported compiler settings exit with code 2 before planning, and a failing strict baseline exits non-zero with nothing written.
 
@@ -100,21 +102,87 @@ unjsdoc --ts [--write] <paths...>   # ESM .ts output for bundler or type-module 
 
 Order matters; rules 1–3 are structural, 4–13 are per-file syntax.
 
-1. **Rename**: `git mv <file>.js <file>.mts`. Same directory, no moves.
+1. **Rename**: plain rename `<file>.js` to `<file>.mts`, staged in one `git add` per batch. Same directory, no moves.
 2. **Require sites (project-wide)**: every `require("<relative>")` that resolves to a renamed file gets its specifier rewritten to the `.mts` path — in all `.js` consumers, `package.json` script command strings, and root `tsconfig.json` include entries. Resolution-based, not pattern-based: extensionless specifiers are the norm and stay untouched unless their target is renamed. The plan reports every rewrite.
-3. **tsconfig include**: root `tsconfig.json` `include` strings that name a renamed file are updated (explicit-path list plus `test/**/*.js`-style globs).
+3. **tsconfig include**: root `tsconfig.json` `include` and `files` strings that name a renamed file exactly are updated. A rename covered only by an entry that stops matching the output (a `test/**/*.js` glob) flags `config-excluded` with the covering entry, so the file never silently leaves the checked program.
 4. **`// @ts-check`** removed. `@ts-expect-error` kept.
 5. **Top-level `require` → `import`**: `const { a, b } = require("./x.mts")` becomes `import { a, b } from "./x.mts"`. `require("node:fs")` becomes `import fs from "node:fs"` (default import for node builtins), named destructures become named imports from `node:` builtins.
 6. **Lazy `require`**: flagged, never auto-converted. Hoisting a lazy require to a top-level import changes import-time side effects, and projects use intentional lazy requires (optional-dependency probing, deferred cost). Each flagged site is triaged by hand in its batch. `require(<variable>)` or computed targets flag the file the same way.
 7. **`module.exports = { a, b }` → `export { a, b }`**: the assumed shape is a single assignment of an object literal with zero `exports.x =` mutations. The assignment statement is removed; names become named exports; aliased and function/arrow properties hoist to declarations. If `module.exports` appears more than once, is reassigned, or is not an object literal, the file flags.
-8. **JSDoc types inline** (no fallback exists — TS ignores JSDoc in TS files): `@type {T}` → declaration annotation; `@param {T} name` / `[name]` (optional) → parameter annotations, with destructured sub-tags (`@param {string} options.rootDir`) rolled into an inline object type; `@returns {T}` → return annotation; inline casts `/** @type {T} */ (expr)` → `(expr as T)`.
-9. **`@typedef` → `type`/`interface`**: `@typedef {T} Name` → `type Name = T`; `@typedef {object} Name` + `@property` rows → `interface Name { ... }` with descriptions kept as member comments. `import("./x").T` type expressions inside any inlined type are kept verbatim — type-level only, resolvable by TS, never executed.
+8. **JSDoc types inline** (no fallback exists — TS ignores JSDoc in TS files): `@type {T}` → declaration annotation; `@param {T} name` / `[name]` (optional) → parameter annotations, with destructured sub-tags (`@param {string} options.rootDir`) rolled into an inline object type; a sub-tag without its own `{T}` flags `subtags-without-type` instead of filling `unknown`; `@param {...T} args` on a rest parameter → `args: T[]`, and a dots form on a plain parameter flags `param-shape-conflict`; an `@type` without `{T}` flags `type-missing-type` instead of inventing a type; `@returns {T}` → return annotation; inline casts `/** @type {T} */ (expr)` → `(expr) as T`, kept inside the parens as `(expr as T)` only when a trailing `(`, `[`, `.`, or backtick would extend the type past the cast. Tags are parsed from the raw comment text, because the AST merges untyped duplicate tags into their predecessor.
+9. **`@typedef` → `type`/`interface`**: `@typedef {T} Name` → `type Name = T`; `@typedef {object} Name` + `@property` rows → `interface Name { ... }` with descriptions kept as member comments; a `@property` row without its own `{T}` flags `property-missing-type` instead of filling `unknown`, and a dotted `@property` row flags `property-dotted`. `import("./x").T` type expressions inside any inlined type are rewritten through the same rename map when the specifier resolves to a renamed file; external and unresolved specifiers stay verbatim.
 10. **`@template`** → type parameters on the annotated function/class.
 11. **`@enum`** → flagged (TS enum is non-erasable and would fail stripping; `as const` + union type is a hand fix).
 12. **`__dirname` / `__filename`** → `import.meta.dirname` / `import.meta.filename` (Node >= 20.11 has both).
 13. **Kept verbatim**: `"use strict"` directives (harmless in ESM), shebangs, prose comments, `@example` blocks, any tag the tool does not own.
 
-Flag report (reported, blocks `--write` unless allowed): multi- or non-literal `module.exports`, `require.resolve`, `require.cache`, `module.require`, computed requires, json requires, lazy requires, `module:`-qualified typedef names, `@enum`, mixed typedef docs. Each is a small bounded hand fix recorded per batch.
+Flag report (reported, blocks `--write` unless allowed): every kind below except the unwaivable ones. Each is a small bounded hand fix recorded per batch.
+
+<a id="flag-catalog"></a>
+
+## Flag catalog
+
+`--allow-flags` ids match the `id` column exactly. Unwaivable kinds never stop blocking, even when allowed.
+
+### Default mode (`.mts`)
+
+| id | trigger | manual fix |
+| --- | --- | --- |
+| `annotation-multi-declarator` | an `@type` doc precedes a multi-declarator `const a = 1, b = 2` | split the declaration or annotate each declarator |
+| `arrow-paren-required` | an arrow parameter has no parentheses, so no annotation can attach | add the parentheses |
+| `cast-unbalanced` | an inline `@type` cast has no matching closing paren | balance the expression or drop the cast |
+| `cjs-class-pattern` | an explicit `@constructor` tag or a `.prototype.` assignment | rewrite the constructor function as a `class` |
+| `config-excluded` (unwaivable) | the renamed file would fall out of the checked program | adjust the `include`/`files` entries |
+| `computed-require` | `require(<expression>)` with a non-literal argument | make the specifier a literal or convert by hand |
+| `constructor-accessor-jsdoc` | JSDoc on a constructor, getter, or setter | move the tags into TS syntax by hand |
+| `dependency-not-migrated` | a require resolves to a file that is still `.js` | migrate the dependency first (bottom-up order) |
+| `destructured-param-typed` | a destructured parameter carries `@param` tags | annotate the binding pattern by hand |
+| `enum` | `@enum` tag: a TS enum is non-erasable and breaks type stripping | use `as const` plus a union type |
+| `extends-tag` | an `@extends` tag on a class | move the clause into the `class` syntax by hand |
+| `implements-tag` | an `@implements` tag on a class | move the clause into the `class` syntax by hand |
+| `jsdoc-type-syntax` | an inlined type uses JSDoc-only syntax, for example a closure `function(string): number` | rewrite the type in TS syntax (`(arg: string) => number`) |
+| `json-require` | `require("./x.json")` | use a `.ts` data module or import attributes by hand |
+| `lazy-require` | a `require` inside a function body | hoist to a top-level import, or keep it and allow per batch |
+| `mixed-typedef-doc` | a doc mixes `@typedef` with other owning tags | split the tags into separate docs |
+| `module-exports-operator` | a compound `module.exports +=`-style assignment | rewrite as a single assignment or convert by hand |
+| `module-exports-shape` | `module.exports` is not one object-literal assignment | rewrite the export shape or convert by hand |
+| `multiple-module-exports` | `module.exports` is assigned more than once | consolidate into one assignment |
+| `overload-tag` | an `@overload` tag | write TS overload signatures by hand |
+| `param-shape-conflict` | a dots-form `@param {...T}` type on a plain parameter | correct the JSDoc form |
+| `property-dotted` | a `@property` row names a nested member (`a.b`) | flatten the row into a nested type by hand |
+| `property-missing-type` | a `@property` row without its own `{T}` | add the type to the row |
+| `qualified-typedef` | a `module:`-qualified or dotted `@typedef` name | rename the type or emit it by hand |
+| `require-property` | `require.resolve`, `require.cache`, or `module.require` | convert the call by hand |
+| `residual-module` | a `module.x` or `exports.x` reference survives the conversion | convert the reference by hand |
+| `residual-require` | a `require(...)` call survives the conversion | convert the call by hand |
+| `residual-typing` | the strict probe found an error in the converted output, except unresolvable relative imports | fix the typing by hand |
+| `return-unbalanced` | the `@returns` annotation found no closing paren | fix the signature |
+| `satisfies-tag` | an `@satisfies` tag | use a `satisfies` expression by hand |
+| `splice-overlap` (unwaivable) | internal: two edits overlap, the output would be corrupt | report it as a tool bug |
+| `subtags-without-type` | a `@param` sub-property tag without its own `{T}` | add the type to the sub-tag |
+| `template-on-arrow` | an `@template` tag on an arrow function | name the arrow or move the tag to a declaration |
+| `this-param` | a `@param {T} this`-style receiver tag | type the receiver by hand |
+| `this-tag` | an `@this` tag | type the receiver by hand |
+| `typedef-index-signature` | an `Object<T, U>` typedef form | use a mapped or `Record` type by hand |
+| `typedef-missing-type` | a `@typedef` without `{T}` | add the type |
+| `type-missing-type` | an `@type` without `{T}` | add the type or drop the tag |
+| `type-tag-orphan` | an `@type` doc with no declaration to annotate | move the doc or annotate by hand |
+| `unsupported-import-binding` | an import binding shape the converter does not own (default values, renames in patterns) | rewrite the binding by hand |
+| `unresolved-relative` | a relative require resolves to nothing | fix the specifier |
+
+### `--ts` mode additions
+
+| id | trigger | manual fix |
+| --- | --- | --- |
+| `ambiguous-path` | a same-stem sibling (`.jsx`, `.mjs`, ...) competes for the same extensionless specifier | rename or remove the sibling |
+| `cjs-package` | nodenext mode: the nearest `package.json` does not declare `type: module` | set `type: module` or use bundler mode |
+| `destination-exists` (unwaivable) | the target `.ts` path already exists | remove or rename the existing file |
+| `esm-syntax` | the file already uses `import`/`export` syntax | nothing to migrate, or convert by hand |
+| `explicit-js-reference` (report only) | a consumer references the renamed file with an explicit `.js` suffix | update the reference |
+| `local-alias` | a require resolves through a local `paths` alias | convert the alias reference by hand |
+| `not-js` (unwaivable) | the target argument is not a `.js` file | pass `.js` files |
+| `outside-project` (unwaivable) | the file is not included by `tsconfig.json` | add it to the config or use the default mode |
+| `ts-nocheck` | the file disables checking with `// @ts-nocheck` | remove the pragma |
 
 ## Per-batch pipeline (summary — RUNBOOK owns the full procedure)
 

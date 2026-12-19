@@ -1,8 +1,17 @@
-import { Project, SyntaxKind, Node } from "ts-morph";
+import { Project, SyntaxKind, Node, DiagnosticCategory, ts } from "ts-morph";
 import path from "node:path";
 import { nodeTypeRoots } from "./node-types.mts";
 
-const RESIDUAL_CODES = new Set([7005, 7006, 7008, 7010, 7022, 7023, 2304, 2552, 2582]);
+const IMPORT_TYPE_SPEC_RE = /import\(\s*(["'])([^"'\n]+)\1\s*\)/g;
+
+const SEMANTIC_TAG_KINDS: Record<string, string> = {
+  constructor: "cjs-class-pattern",
+  this: "this-tag",
+  overload: "overload-tag",
+  satisfies: "satisfies-tag",
+  extends: "extends-tag",
+  implements: "implements-tag",
+};
 
 export type ResolvedSpec = import("./plan.mts").ResolvedSpec;
 
@@ -119,7 +128,7 @@ function parseTag(raw: string): MaybeTag {
     rest = rest.slice(i);
   }
   rest = rest.replace(/^[ \t]+/, "");
-  const nameMatch = /^(\[[^\]]+\]|\.\.\.[\w$]+|[\w$]+(?:\.[\w$]+)*)/.exec(rest);
+  const nameMatch = /^(\[[^\]]+\]|\.\.\.[\w$]+|module:[\w$]+(?:\.[\w$]+)*|[\w$]+(?:\.[\w$]+)*)/.exec(rest);
   let name = null;
   let optional = false;
   if (nameMatch) {
@@ -166,12 +175,16 @@ function matchParen(text: string, from: number): number {
   return -1;
 }
 
-function normalizeTagNodeText(tag: { getText: () => string }): string {
-  return tag
-    .getText()
+function cleanDocBody(body: string): string {
+  return body
     .split("\n")
-    .map((line) => line.replace(/^\s*\*\s?/, ""))
+    .map((line) => line.replace(/\r$/, "").replace(/^[ \t]*\*[ \t]?/, ""))
     .join("\n");
+}
+
+function parseDocBody(sourceText: string, start: number, end: number): ParsedTag[] {
+  const { tags } = splitTags(cleanDocBody(sourceText.slice(start + 3, end - 2)));
+  return tags;
 }
 
 function stripTagLine(
@@ -202,15 +215,38 @@ function inRanges(ranges: [number, number][], start: number): boolean {
   return ranges.some(([from, to]) => start >= from && start < to);
 }
 
-function buildInterface(name: string, propertyTags: ParsedTag[], prose: string): string {
+function commentRanges(sf: import("ts-morph").SourceFile): [number, number][] {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    sf.getFullText(),
+  );
+  const ranges: [number, number][] = [];
+  let token: ts.SyntaxKind;
+  while ((token = scanner.scan()) !== ts.SyntaxKind.EndOfFileToken) {
+    if (
+      token === ts.SyntaxKind.SingleLineCommentTrivia ||
+      token === ts.SyntaxKind.MultiLineCommentTrivia
+    )
+      ranges.push([scanner.getTokenStart(), scanner.getTokenEnd()]);
+  }
+  return ranges;
+}
+
+function buildInterface(
+  name: string,
+  propertyTags: ParsedTag[],
+  prose: string,
+  formatType: (typeText: string) => string,
+): string {
   const lines = [];
-  if (prose) lines.push(`/** ${prose.replace(/\n/g, " ")} */`);
+  if (prose) lines.push(`/** ${prose.replace(/\r?\n/g, " ")} */`);
   lines.push(`interface ${name} {`);
   for (const tag of propertyTags) {
     if (!tag.name) continue;
-    if (tag.name.includes(".")) continue;
-    const member = `${tag.name}${tag.optional ? "?" : ""}: ${tag.typeText ?? "unknown"};`;
-    if (tag.desc) lines.push(`  /** ${tag.desc.replace(/\n/g, " ")} */`);
+    const member = `${tag.name}${tag.optional ? "?" : ""}: ${formatType(tag.typeText ?? "unknown")};`;
+    if (tag.desc) lines.push(`  /** ${tag.desc.replace(/\r?\n/g, " ")} */`);
     lines.push(`  ${member}`);
   }
   lines.push("}");
@@ -234,13 +270,38 @@ function mtsInternalSpec(fromFile: string, resolvedFile: string): string {
  * into syntax, require calls into imports, and module.exports into export
  * statements. Runs no compile check of its own.
  */
+let sharedParseProject: Project | null = null;
+let sharedProbeProject: Project | null = null;
+
+function parseProjectInstance(): Project {
+  if (!sharedParseProject) sharedParseProject = new Project({ compilerOptions: { allowJs: true } });
+  return sharedParseProject;
+}
+
+function probeProjectInstance(): Project {
+  if (!sharedProbeProject) {
+    sharedProbeProject = new Project({
+      compilerOptions: {
+        allowJs: false,
+        noImplicitAny: true,
+        strict: true,
+        types: ["node"],
+        typeRoots: nodeTypeRoots(),
+        noEmit: true,
+        allowImportingTsExtensions: true,
+      },
+    });
+  }
+  return sharedProbeProject;
+}
+
 export function transformSyntaxCore({
   filePath,
   sourceText,
   resolveSpec,
   formatInternalSpec,
 }: CoreOptions): { newText: string; flags: Flag[] } {
-  const project = new Project({ compilerOptions: { allowJs: true } });
+  const project = parseProjectInstance();
   const sf = project.createSourceFile(filePath, sourceText, { overwrite: true });
 
   const splices: Splice[] = [];
@@ -257,89 +318,9 @@ export function transformSyntaxCore({
   const flaggedRequireCalls: Set<import("ts-morph").Node> = new Set();
 
   const stringRanges = stringLiteralRanges(sf);
-
-  let scan = 0;
-  while ((scan = sourceText.indexOf("/**", scan)) !== -1) {
-    const closeIdx = sourceText.indexOf("*/", scan);
-    if (closeIdx === -1) break;
-    if (!inRanges(stringRanges, scan)) {
-      const body = sourceText.slice(scan + 3, closeIdx);
-      const bodyClean = body
-        .split("\n")
-        .map((line) => line.replace(/^[ \t]*\*[ \t]?/, ""))
-        .join("\n");
-      const { prose, tags } = splitTags(bodyClean);
-      const typedefTags = tags.filter((t) => t !== null && t.tag === "typedef");
-      const propertyTags = tags.filter((t) => t !== null && t.tag === "property");
-      const enumTag = tags.find((t) => t !== null && t.tag === "enum");
-      const typeTags = tags.filter((t) => t !== null && t.tag === "type");
-
-      if (enumTag) flags.push({ kind: "enum", at: scan });
-      else if (typedefTags.length > 0) {
-        const other = tags.filter((t) => t !== null && t.tag !== "typedef" && t.tag !== "property");
-        if (typedefTags.length > 1 || other.length > 0)
-          flags.push({ kind: "mixed-typedef-doc", at: scan });
-        else {
-          const tag = typedefTags[0];
-          const name = tag.name ?? "";
-          if (name.startsWith("module:") || name.includes("."))
-            flags.push({ kind: "qualified-typedef", at: scan, detail: name });
-          else if (!tag.typeText) flags.push({ kind: "typedef-missing-type", at: scan });
-          else if (tag.typeText.startsWith("Object<"))
-            flags.push({ kind: "typedef-index-signature", at: scan, detail: tag.typeText });
-          else if (
-            (tag.typeText === "object" || tag.typeText === "Object") &&
-            propertyTags.length > 0
-          ) {
-            push(scan, closeIdx + 2, buildInterface(name, propertyTags, prose));
-            owned.push([scan, closeIdx + 2]);
-          } else {
-            const decl = `type ${name} = ${tag.typeText};`;
-            push(scan, closeIdx + 2, prose ? `/** ${prose.replace(/\n/g, " ")} */\n${decl}` : decl);
-            owned.push([scan, closeIdx + 2]);
-          }
-        }
-      } else if (typeTags.length === 1 && tags.length === 1) {
-        const after = closeIdx + 2;
-        const sameLine = (/^[ \t]*/.exec(sourceText.slice(after)) ?? [""])[0].length;
-        const next = sourceText[after + sameLine];
-        if (next === "(") {
-          const open = after + sameLine;
-          const close = matchParen(sourceText, open);
-          if (close === -1) flags.push({ kind: "cast-unbalanced", at: scan });
-          else {
-            push(scan, after, "");
-            const follower = (/\S/.exec(sourceText.slice(close + 1)) ?? [""])[0];
-            // A trailing "(", "[", ".", or "`" would extend the type when the as goes outside, so those casts keep it inside the parens.
-            if (["(", "[", ".", "`"].includes(follower))
-              push(close, close + 1, ` as ${typeTags[0].typeText})`);
-            else push(close, close + 1, `) as ${typeTags[0].typeText}`);
-            owned.push([scan, after]);
-          }
-        } else {
-          const rest = sourceText.slice(after);
-          const gap = (/^[ \t\r\n]*/.exec(rest) ?? [""])[0];
-          const sticky = /\b(const|let|var)\s+([A-Za-z_$][\w$]*|\{[^}]*\})/.exec(
-            rest.slice(gap.length),
-          );
-          if (sticky && sticky.index === 0) {
-            const insertAt = after + gap.length + sticky[0].length;
-            const isMultiDecl = /^\s*,/.test(sourceText.slice(insertAt));
-            if (isMultiDecl) flags.push({ kind: "annotation-multi-declarator", at: scan });
-            else {
-              push(insertAt, insertAt, `: ${typeTags[0].typeText}`);
-              push(scan, after, "");
-              owned.push([scan, after]);
-            }
-          }
-        }
-      }
-    }
-    scan = closeIdx + 2;
-  }
-
-  const isInOwned = (startPos: number) =>
-    owned.some(([from, to]) => startPos >= from && startPos < to);
+  const comments = commentRanges(sf);
+  const inCommentInterior = (pos: number) =>
+    comments.some(([from, to]) => pos > from && pos < to);
 
   const classifySpec = (spec: string): ClassifiedSpec => {
     const resolved = resolveSpec(spec);
@@ -366,6 +347,130 @@ export function transformSyntaxCore({
       newSpec: formatInternalSpec(filePath, resolved.file),
     };
   };
+
+  const inlineType = (text: string): string => {
+    if (/function\s*\(/.test(text))
+      flags.push({ kind: "jsdoc-type-syntax", detail: text.slice(0, 60) });
+    return text.replace(IMPORT_TYPE_SPEC_RE, (whole, quote: string, spec: string) => {
+      const cls = classifySpec(spec);
+      if (cls.internal) return `import(${quote}${cls.newSpec}${quote})`;
+      return whole;
+    });
+  };
+
+  let scan = 0;
+  while ((scan = sourceText.indexOf("/**", scan)) !== -1) {
+    const closeIdx = sourceText.indexOf("*/", scan);
+    if (closeIdx === -1) break;
+    if (inRanges(stringRanges, scan) || inCommentInterior(scan)) {
+      scan += 3;
+      continue;
+    }
+    {
+      const bodyClean = cleanDocBody(sourceText.slice(scan + 3, closeIdx));
+      const { prose, tags } = splitTags(bodyClean);
+      const typedefTags = tags.filter((t) => t !== null && t.tag === "typedef");
+      const propertyTags = tags.filter((t) => t !== null && t.tag === "property");
+      const enumTag = tags.find((t) => t !== null && t.tag === "enum");
+      const typeTags = tags.filter((t) => t !== null && t.tag === "type");
+
+      if (typedefTags.length === 0) {
+        for (const t of tags) {
+          const kind = SEMANTIC_TAG_KINDS[t.tag];
+          if (kind)
+            flags.push({
+              kind,
+              detail: [t.typeText, t.name].filter(Boolean).join(" ") || undefined,
+              at: scan,
+            });
+        }
+      }
+
+      if (enumTag) flags.push({ kind: "enum", at: scan });
+      else if (typedefTags.length > 0) {
+        const other = tags.filter((t) => t !== null && t.tag !== "typedef" && t.tag !== "property");
+        if (typedefTags.length > 1 || other.length > 0)
+          flags.push({ kind: "mixed-typedef-doc", at: scan });
+        else {
+          const tag = typedefTags[0];
+          const name = tag.name ?? "";
+          if (name.startsWith("module:") || name.includes("."))
+            flags.push({ kind: "qualified-typedef", at: scan, detail: name });
+          else if (!tag.typeText) flags.push({ kind: "typedef-missing-type", at: scan });
+          else if (tag.typeText.startsWith("Object<"))
+            flags.push({ kind: "typedef-index-signature", at: scan, detail: tag.typeText });
+          else if (
+            (tag.typeText === "object" || tag.typeText === "Object") &&
+            propertyTags.length > 0
+          ) {
+            const untypedProps = propertyTags.filter(
+              (t) => t.name && !t.name.includes(".") && !t.typeText,
+            );
+            const dottedProps = propertyTags.filter((t) => t.name && t.name.includes("."));
+            if (untypedProps.length > 0 || dottedProps.length > 0) {
+              for (const t of untypedProps)
+                flags.push({ kind: "property-missing-type", at: scan, detail: t.name ?? undefined });
+              for (const t of dottedProps)
+                flags.push({ kind: "property-dotted", at: scan, detail: t.name ?? undefined });
+            } else {
+              push(scan, closeIdx + 2, buildInterface(name, propertyTags, prose, inlineType));
+              owned.push([scan, closeIdx + 2]);
+            }
+          } else {
+            const decl = `type ${name} = ${inlineType(tag.typeText)};`;
+            push(scan, closeIdx + 2, prose ? `/** ${prose.replace(/\r?\n/g, " ")} */\n${decl}` : decl);
+            owned.push([scan, closeIdx + 2]);
+          }
+        }
+      } else if (typeTags.length === 1 && tags.length === 1 && !typeTags[0].typeText) {
+        flags.push({ kind: "type-missing-type", at: scan });
+      } else if (typeTags.length === 1 && tags.length === 1) {
+        const after = closeIdx + 2;
+        const sameLine = (/^[ \t]*/.exec(sourceText.slice(after)) ?? [""])[0].length;
+        const next = sourceText[after + sameLine];
+        if (next === "(") {
+          const open = after + sameLine;
+          const close = matchParen(sourceText, open);
+          if (close === -1) flags.push({ kind: "cast-unbalanced", at: scan });
+          else {
+            push(scan, after, "");
+            const follower = (/\S/.exec(sourceText.slice(close + 1)) ?? [""])[0];
+            // A trailing "(", "[", ".", or "`" would extend the type when the as goes outside, so those casts keep it inside the parens.
+            if (["(", "[", ".", "`"].includes(follower))
+              push(close, close + 1, ` as ${inlineType(typeTags[0].typeText ?? "null")})`);
+            else push(close, close + 1, `) as ${inlineType(typeTags[0].typeText ?? "null")}`);
+            owned.push([scan, after]);
+          }
+        } else {
+          const rest = sourceText.slice(after);
+          const gap = (/^[ \t\r\n]*/.exec(rest) ?? [""])[0];
+          const sticky = /\b(const|let|var)\s+([A-Za-z_$][\w$]*|\{[^}]*\})/.exec(
+            rest.slice(gap.length),
+          );
+          if (sticky && sticky.index === 0) {
+            const insertAt = after + gap.length + sticky[0].length;
+            const isMultiDecl = /^\s*,/.test(sourceText.slice(insertAt));
+            if (isMultiDecl) flags.push({ kind: "annotation-multi-declarator", at: scan });
+            else {
+              push(insertAt, insertAt, `: ${inlineType(typeTags[0].typeText ?? "null")}`);
+              push(scan, after, "");
+              owned.push([scan, after]);
+            }
+          } else {
+            flags.push({
+              kind: "type-tag-orphan",
+              detail: typeTags[0].typeText ?? undefined,
+              at: scan,
+            });
+          }
+        }
+      }
+    }
+    scan = closeIdx + 2;
+  }
+
+  const isInOwned = (startPos: number) =>
+    owned.some(([from, to]) => startPos >= from && startPos < to);
 
   for (const vs of sf.getVariableStatements()) {
     if (vs.getParent().getKind() !== SyntaxKind.SourceFile) continue;
@@ -529,8 +634,7 @@ export function transformSyntaxCore({
     const jsdocRange = [...ranges].reverse().find((r) => r.getText().startsWith("/**"));
     if (!jsdocRange) return null;
     const commentText = jsdocRange.getText();
-    const body = commentText.slice(3, -2);
-    const { tags } = splitTags(body);
+    const { tags } = splitTags(cleanDocBody(commentText.slice(3, -2)));
     const parsedTags = tags.filter((t) => t !== null);
     const commentStart = jsdocRange.getPos();
     return {
@@ -547,16 +651,9 @@ export function transformSyntaxCore({
       return fnNode.getJsDocs().map(normalizeDoc);
     const parent = fnNode.getParent();
     if (parent && parent.getKind() === SyntaxKind.VariableDeclaration) {
-      const owner = parent.getParent() as import("ts-morph").Node & {
-        getJsDocs?: () => import("ts-morph").JSDoc[];
-      };
-      if (owner.getJsDocs && owner.getJsDocs().length > 0)
+      const owner = parent.getParent()?.getParent();
+      if (owner && Node.isVariableStatement(owner) && owner.getJsDocs().length > 0)
         return owner.getJsDocs().map(normalizeDoc);
-      const ownerComment =
-        owner.getKind() === SyntaxKind.VariableStatement
-          ? docFromComment(owner as import("ts-morph").VariableStatement)
-          : null;
-      if (ownerComment) return [ownerComment];
     }
     if (parent && parent.getKind() === SyntaxKind.PropertyAssignment) {
       const fromComment = docFromComment(parent as import("ts-morph").PropertyAssignment);
@@ -576,11 +673,9 @@ export function transformSyntaxCore({
     if (docs.length === 0) return;
     const doc = docs[docs.length - 1];
     if (isInOwned(doc.start)) return;
-    const parsed = doc.synthetic
+    const parsed: ParsedTag[] = doc.synthetic
       ? doc.parsed
-      : (doc.tags.map((tag) =>
-          parseTag(normalizeTagNodeText({ getText: () => tag.text })),
-        ) as ParsedTag[]);
+      : parseDocBody(sourceText, doc.start, doc.end);
     const paramTags = parsed.filter((t) => t !== null && t.tag === "param");
     const returnsTag = parsed.find(
       (t) => t !== null && (t.tag === "returns" || t.tag === "return"),
@@ -649,18 +744,27 @@ export function transformSyntaxCore({
       }
       let annotation = null;
       if (subTags && subTags.length > 0) {
-        const members = subTags.map(
-          (t) => `${t.path}${t.optional ? "?" : ""}: ${t.typeText ?? "unknown"}`,
-        );
-        annotation = `{ ${members.join(", ")} }`;
+        const members: string[] = [];
+        let allTyped = true;
+        for (const t of subTags) {
+          if (!t.typeText) {
+            allTyped = false;
+            flags.push({ kind: "subtags-without-type", detail: `${name}.${t.path}` });
+            continue;
+          }
+          members.push(`${t.path}${t.optional ? "?" : ""}: ${inlineType(t.typeText)}`);
+        }
+        annotation = allTyped ? `{ ${members.join(", ")} }` : null;
       } else if (tag && tag.typeText) {
-        annotation = tag.typeText;
+        if (param.getDotDotDotToken() && tag.typeText.startsWith("..."))
+          annotation = `${inlineType(tag.typeText.slice(3))}[]`;
+        else if (!param.getDotDotDotToken() && tag.typeText.startsWith("...")) {
+          flags.push({ kind: "param-shape-conflict", detail: name });
+        } else annotation = inlineType(tag.typeText);
       }
       if (annotation) {
         const optional = tag && tag.optional && !param.getInitializer();
         push(nameNode.getEnd(), nameNode.getEnd(), `${optional ? "?" : ""}: ${annotation}`);
-      } else if (subTags && subTags.length > 0) {
-        flags.push({ kind: "subtags-without-type", detail: name });
       }
     }
 
@@ -669,7 +773,7 @@ export function transformSyntaxCore({
       const closeParen = matchParen(sourceText, searchFrom);
       if (closeParen === -1)
         flags.push({ kind: "return-unbalanced", detail: fnNode.getText().slice(0, 40) });
-      else push(closeParen + 1, closeParen + 1, `: ${returnsTag.typeText}`);
+      else push(closeParen + 1, closeParen + 1, `: ${inlineType(returnsTag.typeText)}`);
     }
 
     if (templateTags.length > 0) {
@@ -679,9 +783,8 @@ export function transformSyntaxCore({
       } else {
         const params = templateTags
           .map((t) => {
-            const name = t.typeText && t.name ? t.name : t.name;
-            if (t.typeText && t.name) return `${name} extends ${t.typeText}`;
-            return name;
+            if (t.typeText && t.name) return `${t.name} extends ${inlineType(t.typeText)}`;
+            return t.name;
           })
           .join(", ");
         push(nameNode.getEnd(), nameNode.getEnd(), `<${params}>`);
@@ -736,6 +839,29 @@ export function transformSyntaxCore({
 
   convertExports();
 
+  for (const node of sf.getDescendantsOfKind(SyntaxKind.BinaryExpression)) {
+    if (node.getOperatorToken().getKind() !== SyntaxKind.EqualsToken) continue;
+    const left = node.getLeft();
+    if (!/\.prototype\./.test(left.getText())) continue;
+    flags.push({
+      kind: "cjs-class-pattern",
+      detail: `${left.getText().slice(0, 60)} = ...`,
+    });
+  }
+  for (const kind of [
+    SyntaxKind.Constructor,
+    SyntaxKind.GetAccessor,
+    SyntaxKind.SetAccessor,
+  ]) {
+    for (const node of sf.getDescendantsOfKind(kind)) {
+      const withDocs = node as import("ts-morph").Node & {
+        getJsDocs?: () => import("ts-morph").JSDoc[];
+      };
+      if (!withDocs.getJsDocs || withDocs.getJsDocs().length === 0) continue;
+      flags.push({ kind: "constructor-accessor-jsdoc", detail: node.getText().slice(0, 40) });
+    }
+  }
+
   for (const node of sf.getDescendantsOfKind(SyntaxKind.Identifier)) {
     if (node.getText() === "__dirname") push(node.getStart(), node.getEnd(), "import.meta.dirname");
     else if (node.getText() === "__filename")
@@ -777,6 +903,7 @@ export function transformSyntaxCore({
   }
   let out = sourceText;
   for (const s of [...sorted].reverse()) out = out.slice(0, s.start) + s.text + out.slice(s.end);
+  project.removeSourceFile(sf);
 
   out = out.replace(/^[ \t]*\/\/ @ts-check[ \t]*\r?\n/gm, "");
   out = out.replace(/\n[ \t]*\/\/ @ts-check[ \t]*(?=\n|$)/g, "");
@@ -802,28 +929,25 @@ export function transformFile({ filePath, sourceText, resolveSpec }: TransformOp
     formatInternalSpec: mtsInternalSpec,
   });
 
-  const typeRoots = nodeTypeRoots();
-  const check = new Project({
-    compilerOptions: {
-      allowJs: false,
-      noImplicitAny: true,
-      strict: true,
-      types: ["node"],
-      typeRoots,
-    },
-  });
+  const check = probeProjectInstance();
   const checkFile = check.createSourceFile(filePath.replace(/\.js$/, ".mts"), out, {
     overwrite: true,
   });
   for (const diag of checkFile.getPreEmitDiagnostics()) {
+    if (diag.getCategory() !== DiagnosticCategory.Error) continue;
     const code = diag.getCode();
-    if (RESIDUAL_CODES.has(code)) {
-      flags.push({
-        kind: "residual-typing",
-        detail: `TS${code} ${diag.getMessageText().toString().slice(0, 90)}`,
-      });
-    }
+    const messageText = diag.getMessageText();
+    const message = typeof messageText === "string" ? messageText : messageText.getMessageText();
+    if (code === 2307 && /^Cannot find module '\./.test(message)) continue;
+    // A relative .js import resolves on disk but the isolated probe compiles TypeScript only, so it can never have declarations there.
+    if (code === 7016 && /^Could not find a declaration file for module '\./.test(message))
+      continue;
+    flags.push({
+      kind: "residual-typing",
+      detail: `TS${code} ${message.slice(0, 90)}`,
+    });
   }
+  check.removeSourceFile(checkFile);
 
   return { newText: out, flags };
 }

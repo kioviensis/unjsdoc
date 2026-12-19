@@ -49,10 +49,10 @@ The JSDoc types became real TypeScript syntax. Nothing else changed.
 
 <p align="center">
   <img src="./assets/readme/how-it-works.svg" width="100%"
-       alt="An unjsdoc batch runs three stages: plan scopes lib, scripts, and test and orders the require graph bottom-up; transform inlines JSDoc types and converts CommonJS to typed ESM; probe type-checks the output with strict tsc. On a strictness match the file is written with git mv and consumers are rewritten; residue is reported as a flag and blocks the batch.">
+       alt="An unjsdoc batch runs three stages: plan scopes lib, scripts, and test and orders the require graph bottom-up; transform inlines JSDoc types and converts CommonJS to typed ESM; probe type-checks the output with strict tsc. On a strictness match the file is renamed and staged with git and consumers are rewritten; residue is reported as a flag and blocks the batch.">
 </p>
 
-Each run plans, transforms, and probes. The transform inlines JSDoc types into syntax and rewrites CommonJS to ESM. The probe type-checks the output with the tool's own strict `tsc`: the `.mts` result must match the input's strictness exactly, or the file is flagged instead of written. Written files move with `git mv`, and every consumer `require` that resolves to a renamed file is rewritten, so `.js` consumers keep working during the migration.
+Each run plans, transforms, and probes. The transform inlines JSDoc types into syntax and rewrites CommonJS to ESM. The probe type-checks the output with the tool's own strict `tsc`: every strict error except unresolvable relative imports flags the file instead of writing it. Written files are renamed and staged with one `git add` that covers only the renamed pairs, the rewritten consumers, and the touched configs, and every consumer `require` that resolves to a renamed file is rewritten, so `.js` consumers keep working during the migration.
 
 Transform rules and the full flag catalog: [docs/DESIGN.md](docs/DESIGN.md). Campaign procedure: [docs/RUNBOOK.md](docs/RUNBOOK.md).
 
@@ -68,7 +68,7 @@ The plan is stricter than the `.mts` plan, because bundlers and emit steps give 
 - The original project must already compile clean under its own strict `checkJs` settings. A failing baseline is reported with file, location, and diagnostic code, every target is reported blocked, and nothing is written until you fix it.
 - The proposed project is compiled in memory before anything is written: approved `.ts` files replace their `.js` sources, the edited `tsconfig.json` is reparsed, and the whole program, including unchanged consumers, must produce no new errors. Only targets the transform accepted enter the proof, so a rejected file is never compiled as a virtual `.ts` file, and `READY`, config edits, and writes all come from the same accepted set. New errors are reported as `residual-typing` flags carrying the original TypeScript diagnostic code.
 - The full candidate batch is tried first. If it fails, candidates are retried one by one in path order against the accepted set, so one broken file cannot block an independent one.
-- Before the first rename, every move is preflighted with `git mv --dry-run`, so a conflicted or rejected source aborts the whole batch instead of leaving it half applied.
+- Before the first rename, the whole batch is preflighted in two git calls, so an untracked, conflicted, or rejected source aborts the batch instead of leaving it half applied.
 
 References behave differently from the `.mts` mode, because the module system is somebody else's job:
 
@@ -79,19 +79,7 @@ References behave differently from the `.mts` mode, because the module system is
 - `tsconfig.json` `files` and `include` entries that name a renamed file exactly are updated with JSONC text edits that preserve comments, globs, and the original spelling, including a leading `./`. An output that would fall out of the checked program is flagged with the entry that needs to change, and a blocked or flagged target never causes a config edit.
 - `package.json` script strings that name a renamed source are reported as flags, not rewritten: how those scripts launch or build source files stays yours.
 
-Every row of this table was probed against the real compilers and tools, with TypeScript 5.9.3 and esbuild 0.28:
-
-| Check | Result | Consequence |
-| --- | --- | --- |
-| CJS-shaped `.js` in a `"type": "module"` package, `module: nodenext` | type-checks clean under `checkJs` | legacy require-style sources can migrate in place |
-| ESM consumer importing a still-CJS module, `moduleResolution: bundler` | typed through the module's JSDoc, a wrong argument reports TS2345 before migration | consumers keep full type-checking at every stage |
-| `require("./leaf")` in a mixed tree where `leaf.ts` exists | resolves to `leaf.ts` for `tsc` and esbuild | consumers stay untouched, extensionless references keep working |
-| Extensionless import in an ESM `.ts` file, `module: nodenext` | TS2835 | generated imports must name the emitted `.js` |
-| `require("./leaf.js")` with `leaf.ts` present | `tsc` and esbuild resolve it to `leaf.ts`, Node's ESM loader does not | explicit `.js` references to renamed files are flagged |
-| `@callback` typedef left as a comment | the transformed annotation names an unknown type, TS2304 | reported as `residual-typing`, the file stays `.js` |
-| `require("./leaf")` with `leaf.jsx` and `leaf.js` both present, bundler mode | esbuild loads `leaf.jsx`; after the rename of `leaf.js` to `leaf.ts` it loads `leaf.ts` | same-stem siblings are flagged before a rename is approved |
-| a merge-conflicted file in the worktree | `git ls-files` reports it as tracked while `git mv` refuses it | every move is preflighted with `git mv --dry-run` before the first rename |
-| esbuild bundle of the fixture at every stage: all `.js`, mixed, fully migrated | identical output and runtime result | the mixed-module build contract holds |
+The `--ts` probe table (every row run against the real compilers with TypeScript 5.9.3 and esbuild 0.28) is canonical in [`docs/DESIGN.md`](docs/DESIGN.md#probe-tables).
 
 A runnable example lives in `examples/ts-bundler`:
 
@@ -103,18 +91,7 @@ node ../../bin/unjsdoc.mts --ts --plan src
 
 ## Flags
 
-These patterns are reported, never converted. `--allow-flags` accepts the listed kinds for one batch, and the manual fix is then yours:
-
-- lazy `require` inside a function: hoisting it changes import-time side effects
-- `require.resolve`, `require.cache`, `module.require`
-- computed or non-literal `require(...)`
-- `require("./file.json")`
-- multiple or non-literal `module.exports` assignments
-- `@enum`: TS enums are non-erasable and would break type stripping
-- `module:`-qualified or dotted `@typedef` names
-- residual implicit-any typing in the transformed output (the strictness probe)
-
-The `--ts` mode reports additional kinds: a source outside the checked project, a file that already uses ESM syntax, `@ts-nocheck`, an unresolved relative require, a require through a local alias, a destination that already exists, a same-stem sibling that can change bundler resolution, an output the checked program would drop, a CommonJS package in the nodenext configuration, and project-wide residual typing. Four of those cannot be waived: `destination-exists`, `config-excluded`, `outside-project`, and `not-js`.
+Flagged patterns are reported, never converted: the flagged file stays `.js`, and the manual fix is yours before the batch commits. The full catalog (id, trigger, manual fix, waiver status) is canonical in [`docs/DESIGN.md`](docs/DESIGN.md#flag-catalog); `--allow-flags` ids must match the printed ids exactly. `splice-overlap` in the default mode and `destination-exists`, `config-excluded`, `outside-project`, `not-js` in `--ts` mode cannot be waived.
 
 ## Quick start
 
@@ -122,7 +99,7 @@ The repository ships a runnable example. In a clone of this repository, with dep
 
 ```sh
 cd examples/mini-repo
-git init -q && git add -A   # the tool renames via `git mv`
+git init -q && git add -A   # the tool renames and stages with git
 node ../../bin/unjsdoc.mts --plan lib
 ```
 
@@ -153,34 +130,29 @@ node test/mid.test.js       # CJS test requiring migrated .mts still passes
 
 ## Usage
 
-```
-Usage: unjsdoc [--plan] [--write] [--ts] [--allow-flags kind1,kind2] <paths...>
+Nothing is published yet; run the CLI from a clone of this repository (Node `>= 22.18` for type stripping):
 
---plan is the default: no file is touched.
---write renames ready targets and updates the affected config entries.
---ts converts to ESM .ts instead of .mts, for projects that ship through a
-bundler (moduleResolution bundler) or declare type module (module nodenext).
-Without --ts a target is ready when every in-scope require dependency is
-already .mts and the transform reports no flags (or only allowed kinds).
-With --ts readiness also requires a clean strict baseline and a passing
-project-wide differential proof.
 ```
+node bin/unjsdoc.mts --plan lib            # dry run: report, nothing is written
+node bin/unjsdoc.mts --write lib           # rename ready targets, rewrite consumers
+node bin/unjsdoc.mts --write lib --allow-flags lazy-require,json-require
+node bin/unjsdoc.mts --plan lib --format json   # one JSON object instead of the text report
+node bin/unjsdoc.mts --version
+```
+
+When the package ships to npm, the `node bin/unjsdoc.mts` prefixes above become `npx unjsdoc`.
 
 Run from the repository root: a `package.json` and a `tsconfig.json` must exist there, because the tool rewrites `tsconfig` include entries and `package.json` script strings that name renamed files.
 
-```sh
-npx unjsdoc --plan lib            # dry run: report, nothing is written
-npx unjsdoc --write lib           # rename ready targets, rewrite consumers
-npx unjsdoc --write lib --allow-flags lazy-require,json-require
-```
+`--allow-flags` ids are validated against the flag catalog: an unknown id exits 2 with the valid list, and a warning names any id that cannot be waived (`splice-overlap` and `config-excluded` in the default mode; `destination-exists`, `config-excluded`, `outside-project`, `not-js` with `--ts`) and any report-only id (`explicit-js-reference` with `--ts`). `--plan` and `--write` are mutually exclusive. `--format json` keeps raw flag details and locations; the text report strips control characters.
 
-Per file, `--write` does `git mv x.js x.mts`, then writes the transformed content to the new path, then rewrites every consumer `require` specifier that resolves to a renamed file: in `.js` consumers, `package.json` scripts, and `tsconfig.json` include entries. The target repository must be a git repository.
+Per file, `--write` renames `x.js` to `x.mts`, writes the transformed content to the new path, then rewrites every consumer `require` specifier that resolves to a renamed file: in `.js` consumers, `package.json` scripts, and `tsconfig.json` include entries. The renamed pairs, the rewritten consumers, and the touched configs are staged in one `git add`; nothing else in the worktree is staged. The target repository must be a git repository.
 
 Exit codes:
 
-- `--plan` exits non-zero when no target matched.
-- `--write` exits non-zero when nothing was ready to write or a flag blocks every target.
-- With `--ts`, unsupported compiler settings exit with code 2 before planning, and a failing strict baseline exits non-zero with nothing written.
+- 0: `--plan` found at least one READY target, or `--write` completed.
+- 1: `--plan` matched no target or found none ready (every target blocked or flagged), or the `--ts` strict baseline failed; `--write` had nothing to write, or a write failed.
+- 2: usage errors (no arguments, unknown option, `--plan` with `--write`, an invalid `--allow-flags` id, an invalid `--format` value), no `package.json` or `tsconfig.json` in the working directory, or CONFIG diagnostics (an unparseable `tsconfig.json` or `package.json`, an extends-only or solution-style config, unsupported `--ts` settings).
 
 A blocked or flagged target never blocks the ready ones in the same batch.
 
@@ -190,7 +162,7 @@ The tool assumes:
 
 - Input is JSDoc-typed CommonJS Node code (`// @ts-check` on, `checkJs` on).
 - One `module.exports =` assignment per file: a single object literal, no `exports.x =` mutations, no reassignment.
-- Relative specifiers are extensionless (`require("./leaf")`, not `require("./leaf.js")`).
+- Relative specifiers are literal strings, extensionless or explicit; both are rewritten when they resolve to a renamed file. A relative specifier that resolves to nothing flags `unresolved-relative` in both modes, and explicit `./leaf.js` references are reported in `--ts` bundler mode (see the flag catalog in `docs/DESIGN.md`).
 - The require graph is acyclic: a bottom-up order must exist.
 - Default output is `.mts` ESM, for code that Node runs directly.
 - Files that break an assumption are flagged instead of converted.
@@ -201,36 +173,22 @@ The tool scans `lib/`, `scripts/`, and `test/` for candidate `.js` files. Config
 
 ## Why `.mts`
 
-Every probe was run before this tool was built: Node v22.23.3, TypeScript 5.9.3, and the TypeScript 7 native preview where a row says TS7.
-
-| Probe | Result | Consequence |
-| --- | --- | --- |
-| `module.exports = {...}` inside a `.ts` file | runs; TS7 reports TS2459 "not exported" for consumers | CJS `.ts` has no typed export shape |
-| `export =` inside a `.ts` file | Node type-stripping refuses it (non-erasable syntax) | the one TS construct that types CJS `.ts` is unrunnable |
-| JSDoc `@param`/`@type` inside `.ts`/`.mts` | ignored (TS7006 implicit-any) | no JSDoc fallback: every type must inline into syntax |
-| `import`/`export` syntax in a `.ts` file, package `type: commonjs` | runtime fails: "Failed to load the ES module" | ESM-syntax `.ts` is dead in a CommonJS package |
-| `.mts` file, same package | always ESM; runs | `.mts` is the only strippable, typed, phased option |
-| CJS `.js` doing `require("./x.mts")` | runs; TS under `module: nodenext` types it fully | consumers may stay `.js` during phasing |
-| `node --test` on `.mts` | passes | test files migrate like any other |
-| `import { q } from "./dep.js"` (`.mts` → CJS `.js`) | runs; TS reports TS2305 | avoided by bottom-up ordering, never occurs |
-| `stripTypeScriptTypes` from `node:module` | available | source-parsing tooling keeps working on migrated files |
-| coverage tools (for example c8) | run, but default include patterns miss `.mts` | add `**/*.mts` to include patterns (batch-0 config item) |
+The full probe table (every row run against the real compilers before the tool was built: Node v22.23.3, TypeScript 5.9.3, the TypeScript 7 native preview where a row says TS7) is canonical in [`docs/DESIGN.md`](docs/DESIGN.md#probe-tables); the copy there includes the `.mts`-inside-`node_modules` row and the exact diagnostic codes.
 
 The target tsconfig `module`/`moduleResolution` must move to `nodenext` before the first batch, because `node16` predates typed require-of-ESM. Migration is bottom-up in the require graph, so every converted edge runs `.mts` to `.mts` (named imports, fully typed) and every consumer edge is `.js` requiring `.mts` (fully typed).
 
 ## The proof
 
-The tool type-checks with its own TypeScript 5. `typescript@^5` is a direct dependency because the TypeScript 7 native compiler ships no JavaScript compiler API, which the AST work needs. The proof is differential:
+The tool type-checks with its own TypeScript 5. `typescript@^5` is a direct dependency because the TypeScript 7 native compiler ships no JavaScript compiler API, which the AST work needs. The two modes prove differently:
 
-- Before migration, the input `.js` tree must already pass strict `checkJs` type-checking.
-- After migration, the `.mts` tree must pass the same strictness.
-- A deliberately type-broken fixture must fail type-checking on both sides.
+- Default mode: a per-file probe. The transformed file is compiled alone in a synthetic strict project (`noImplicitAny`, `strict`, the shipped `@types/node`); every error except unresolvable relative imports becomes a `residual-typing` flag, so a file with implicit-any residue is flagged instead of written. The probe cannot see import resolution across files, the repository's own tsconfig, or options beyond strict; the project's own typecheck stays the authority in the per-batch pipeline.
+- `--ts` mode: a project-wide differential proof. Before migration, the input `.js` tree must already pass strict `checkJs` type-checking; after migration, the proposed `.ts` tree must pass the same strictness; a deliberately type-broken fixture fails type-checking on both sides.
 
-The strictness probe is part of the transform itself: if the transformed output still contains implicit-any residue, the file is flagged instead of written.
+## Comparison with other tools
 
-## Comparison with ts-migrate
+[ts-migrate](https://github.com/airbnb/ts-migrate) also inlines JSDoc into TS annotations through its jsdoc plugin, so the real difference is residue handling: ts-migrate reaches a compiling project by silencing errors (`any`, `$TSFixMe`, `@ts-ignore`), while this tool keeps strictness in charge and you fix the flagged residue by hand. It has been unmaintained for years (last publish 2022).
 
-The closest tool is [ts-migrate](https://github.com/airbnb/ts-migrate). It has been unmaintained for years, and it is philosophically the opposite of this tool. ts-migrate reaches a compiling project by silencing errors: it inserts `any`, `$TSFixMe`, and `@ts-ignore` until the build goes quiet. `unjsdoc` instead keeps strictness in charge: you fix the flagged residue by hand, and nothing is lost in the conversion.
+The closest rival is [Rehearsal](https://github.com/rehearsal-js/rehearsal-js): it also runs a graph-ordered leaf-to-trunk campaign with `git mv` renames, but it infers types when JSDoc is missing and suppresses unresolved errors with `@ts-expect-error @rehearsal TODO` comments, where this tool refuses to invent or suppress anything (last publish 2023).
 
 ## Requirements
 

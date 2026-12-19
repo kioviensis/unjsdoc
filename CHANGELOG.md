@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Inline `@type` casts now emit the outside form `(expr) as T`, keeping the inside form `(expr as T)` only when a trailing `(`, `[`, `.`, or backtick would extend the type.
+- The strictness probe flags every strict error in the converted output except unresolvable relative imports, instead of a fixed nine-code allowlist; previously accepted files can now flag `residual-typing`.
+- New flag-first kinds (constructor-function classes, `@this`/`@overload`/`@satisfies`/`@extends`/`@implements` tags, untyped `@param` sub-tags and `@property` rows, closure function types, orphan `@type` docs, module-qualified typedefs) are reported instead of silently mangled or filled with `unknown`.
+- `--allow-flags` ids are validated, `--version` and `--format json` were added, and an all-flagged `--plan` now exits non-zero.
+- Writes rename files and stage only the renamed pairs, the rewritten consumers, and the touched configs; the preflight checks tracked and unmerged state in two batched git calls (with `core.quotePath=false`, so non-ascii paths work) instead of one `git mv --dry-run` per file.
+- A dotted `@property` row in an object typedef flags `property-dotted` instead of being dropped from the generated interface.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

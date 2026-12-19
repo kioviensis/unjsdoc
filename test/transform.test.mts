@@ -244,6 +244,7 @@ module.exports = function broken() { return 1; };
     "lazy-require",
     "module-exports-shape",
     "require-property",
+    "residual-typing",
   ]);
 });
 
@@ -351,3 +352,296 @@ test(
     assert.equal(mod.run(2), 5);
   },
 );
+
+test("a rest parameter typed with the JSDoc dots form converts to an array type", () => {
+  const input = `// @ts-check
+"use strict";
+/**
+ * @param {...number} args
+ * @returns {number}
+ */
+function sum(...args) { return args.length; }
+module.exports = { sum };
+`;
+  const { newText, flags } = run(input);
+  assert.deepEqual(flags, []);
+  assert.ok(newText.includes("function sum(...args: number[]): number {"));
+});
+
+test("a dots-form type on a plain parameter flags a shape conflict", () => {
+  const input = `// @ts-check
+"use strict";
+/** @param {...number} args */
+function total(args) { return args.length; }
+module.exports = { total };
+`;
+  const kinds = run(input).flags.map((f) => f.kind);
+  assert.ok(kinds.includes("param-shape-conflict"));
+});
+
+test("a JSDoc closure function type flags instead of converting", () => {
+  const input = `// @ts-check
+"use strict";
+/** @param {function(string): number} cb */
+function apply(cb) { return cb("x"); }
+module.exports = { apply };
+`;
+  const kinds = run(input).flags.map((f) => f.kind);
+  assert.ok(kinds.includes("jsdoc-type-syntax"));
+  assert.ok(kinds.includes("residual-typing"));
+});
+
+test("a JSDoc on the const arrow owner converts params and returns", () => {
+  const input = `// @ts-check
+"use strict";
+/**
+ * @param {number} n
+ * @returns {number}
+ */
+const step = (n) => n * 2;
+module.exports = { step };
+`;
+  const { newText, flags } = run(input);
+  assert.deepEqual(flags, []);
+  assert.ok(newText.includes("const step = (n: number): number => n * 2;"));
+});
+
+test("a module-qualified typedef name flags and emits nothing", () => {
+  const input = `// @ts-check
+"use strict";
+/** @typedef {string} module:foo.Bar */
+module.exports = {};
+`;
+  const { newText, flags } = run(input);
+  const kinds = flags.map((f) => f.kind);
+  assert.ok(kinds.includes("qualified-typedef"));
+  assert.ok(!newText.includes("type module"));
+});
+
+test("an untyped sub-property tag flags instead of filling unknown", () => {
+  const input = `// @ts-check
+"use strict";
+/**
+ * @param {object} opts
+ * @param opts.debug
+ */
+function build(opts) { return Boolean(opts.debug); }
+module.exports = { build };
+`;
+  const { newText, flags } = run(input);
+  const sub = flags.find((f) => f.kind === "subtags-without-type");
+  assert.ok(sub);
+  assert.equal(sub!.detail, "opts.debug");
+  assert.ok(!newText.includes("unknown"));
+  assert.ok(!newText.includes("{ debug"));
+});
+
+test("an untyped property row flags instead of filling unknown", () => {
+  const input = `// @ts-check
+"use strict";
+/**
+ * @typedef {object} Conf
+ * @property {string} mode
+ * @property limit
+ */
+/** @param {Conf} conf */
+function use(conf) { return conf.mode; }
+module.exports = { use };
+`;
+  const { newText, flags } = run(input);
+  const kinds = flags.map((f) => f.kind);
+  assert.ok(kinds.includes("property-missing-type"));
+  assert.ok(!newText.includes("interface Conf"));
+  assert.ok(!newText.includes("unknown"));
+});
+
+test("constructor-function classes and prototype assignments flag", () => {
+  const input = `// @ts-check
+"use strict";
+/**
+ * @constructor
+ * @param {string} name
+ */
+function Person(name) { this.name = name; }
+Person.prototype.greet = function () { return this.name; };
+module.exports = { Person };
+`;
+  const kinds = run(input).flags.map((f) => f.kind);
+  assert.ok(kinds.includes("cjs-class-pattern"));
+});
+
+test("this, overload, satisfies, extends, and implements tags flag with their own kinds", () => {
+  const input = `// @ts-check
+"use strict";
+/** @this {Window} */
+function probe() { return this; }
+
+/**
+ * @overload
+ * @param {string} key
+ * @returns {string}
+ */
+/**
+ * @param {string | number} key
+ * @returns {string}
+ */
+function get(key) { return String(key); }
+
+/** @satisfies {Object<string, number>} */
+const counts = { a: 1 };
+
+/** @extends {Error} */
+class CustomError extends Error {}
+
+/** @implements {Iterable<number>} */
+class Numbers {}
+module.exports = { probe, get, counts, CustomError, Numbers };
+`;
+  const kinds = run(input).flags.map((f) => f.kind);
+  for (const kind of ["this-tag", "overload-tag", "satisfies-tag", "extends-tag", "implements-tag"])
+    assert.ok(kinds.includes(kind), `missing ${kind}`);
+});
+
+test("constructor and accessor JSDoc flags", () => {
+  const input = `// @ts-check
+"use strict";
+class Box {
+  /** @param {string} value */
+  constructor(value) { this.stored = value; }
+  /** @returns {string} */
+  get value() { return this.stored; }
+}
+module.exports = { Box };
+`;
+  const kinds = run(input).flags.map((f) => f.kind);
+  assert.ok(kinds.includes("constructor-accessor-jsdoc"));
+});
+
+test("import() type specifiers rewrite through the rename map", () => {
+  const input = `// @ts-check
+"use strict";
+/**
+ * @param {import("./x-types").Conf} cfg
+ * @param {import("unjsdoc").TransformResult} r
+ * @param {import("./missing").Thing} t
+ * @returns {import("./x-types").Out}
+ */
+function use(cfg, r, t) { return cfg; }
+module.exports = { use };
+`;
+  const resolveSpec: (spec: string) => import("../lib/plan.mts").ResolvedSpec = (spec) => {
+    if (spec === "./x-types")
+      return { external: false, unresolved: false, file: "/x/x-types.mts", spec };
+    if (spec === "./missing")
+      return { external: false, unresolved: true, file: null, spec };
+    return { external: true, unresolved: false, file: null, spec };
+  };
+  const { newText, flags } = run(input, resolveSpec);
+  assert.deepEqual(
+    flags.map((f) => f.kind),
+    ["residual-typing"],
+  );
+  assert.match(flags[0]?.detail ?? "", /TS2307.*unjsdoc/);
+  assert.ok(newText.includes('cfg: import("./x-types.mts").Conf'));
+  assert.ok(newText.includes('): import("./x-types.mts").Out'));
+  assert.ok(newText.includes('r: import("unjsdoc").TransformResult'));
+  assert.ok(newText.includes('t: import("./missing").Thing'));
+});
+
+test("the probe reports strict errors the old allowlist let through", () => {
+  const input = `// @ts-check
+"use strict";
+/** @param {object} o */
+function pluck(o) { return o.missing; }
+module.exports = { pluck };
+`;
+  const { flags } = run(input);
+  const residual = flags.find((f) => f.kind === "residual-typing");
+  assert.ok(residual);
+  assert.ok(residual!.detail!.includes("TS2339"));
+});
+
+test("a dotted property row in an object typedef flags property-dotted and keeps the doc", () => {
+  const { newText, flags } = run(`// @ts-check
+"use strict";
+
+/**
+ * Options.
+ * @typedef {object} Options
+ * @property {number} size the size
+ * @property {number} nested.depth a nested row
+ */
+
+/**
+ * Uses options.
+ * @param {Options} o the options
+ * @returns {number} the size
+ */
+function use(o) {
+  return o.size;
+}
+
+module.exports = { use };
+`);
+  const kinds = flags.map((f) => f.kind);
+  assert.ok(kinds.includes("property-dotted"));
+  assert.ok(newText.includes("@property {number} nested.depth"));
+  assert.ok(!newText.includes("interface Options"));
+});
+
+
+test("a broken bare package import flags residual-typing while relative imports stay exempt", () => {
+  const { flags } = run(
+    `const pkg = require("no-such-package");\nconst rel = require("./sibling.mts");\nmodule.exports = { pkg, rel };\n`,
+  );
+  const residual = flags.filter((f) => f.kind === "residual-typing");
+  assert.equal(residual.length, 1);
+  assert.match(residual[0]?.detail ?? "", /TS2307/);
+  assert.match(residual[0]?.detail ?? "", /no-such-package/);
+});
+
+test("an @type doc without braces flags type-missing-type instead of inventing a type", () => {
+  const { newText, flags } = run(`/** @type */\nconst x = 1;\nmodule.exports = { x };\n`);
+  assert.ok(flags.some((f) => f.kind === "type-missing-type"));
+  assert.ok(newText.includes("/** @type */"));
+  assert.ok(!newText.includes(": null"));
+});
+
+test("a line comment containing /** does not swallow code as a doc block", () => {
+  const input = `"use strict";
+
+// legacy note: /** the old spec lives in the wiki
+function setupSideEffect() {}
+setupSideEffect();
+
+/**
+ * @typedef {Object} Widget
+ * @property {string} name
+ */
+const widget = {};
+
+module.exports = { setupSideEffect, widget };
+`;
+  const result = run(input);
+  assert.ok(result.newText.includes("interface Widget {"), result.newText);
+  assert.ok(result.newText.includes("setupSideEffect();"), result.newText);
+  assert.deepEqual(result.flags.map((f) => f.kind), []);
+});
+
+test("crlf doc bodies do not leak carriage returns into generated code", () => {
+  const input =
+    "/**\r\n * Keeps the lines.\r\n * @typedef {Object} Cfg\r\n * @property {string} name the name\r\n *   continued here\r\n */\r\nmodule.exports = {};\r\n";
+  const result = run(input);
+  assert.ok(result.newText.includes("/** Keeps the lines. */"), result.newText);
+  assert.match(result.newText, /  \/\*\* the name\s+continued here \*\//);
+  const ifaceAt = result.newText.indexOf("interface Cfg {");
+  assert.ok(ifaceAt !== -1, result.newText);
+  const iface = result.newText.slice(ifaceAt, result.newText.indexOf("}", ifaceAt) + 1);
+  assert.ok(!iface.includes("\r"), iface);
+});
+
+test("an @type doc with no cast or declaration to attach to flags type-tag-orphan", () => {
+  const input = `/** @type {number} */\nmodule.exports = {};\n`;
+  const kinds = run(input).flags.map((f) => f.kind);
+  assert.deepEqual(kinds, ["type-tag-orphan"]);
+});

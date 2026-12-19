@@ -5,11 +5,14 @@ Guidance for coding agents in unjsdoc. Keep this concrete and synchronized. Code
 ## Project Shape
 
 - unjsdoc is a Node CLI codemod: JSDoc-typed CommonJS `.js` to typed ESM `.mts` (default) or typed ESM `.ts` (`--ts`), migrated bottom-up through the require graph.
-- `bin/unjsdoc.mts` owns argument parsing, the plan report, and the flag report.
+- `bin/unjsdoc.mts` owns argument parsing, mode dispatch, and the mode-specific report sections; `lib/report.mts` owns the shared report scaffold, the target line formats, and the exit rules.
 - `lib/plan.mts` builds the `.mts` plan: scope, require DAG, blocked targets, rename map, consumer and config rewrites.
 - `lib/transform.mts` holds the shared JSDoc-to-TypeScript syntax transform (`transformSyntaxCore`) and the `.mts` strictness probe (`transformFile`).
-- `lib/ts-mode.mts` owns the `--ts` mode: config validation, planner, project-wide differential proof, and writes.
-- `lib/rename.mts` applies `.mts` writes: `git mv`, content writes, consumer and config rewrites.
+- `lib/jsonc.mts` parses JSONC configs (tsconfig.json, package.json) into text spans so edits preserve comments and formatting.
+- `lib/paths.mts` normalizes path compares to forward slashes, owns the include-glob matcher, and does whole-path-token script replacements (`replaceScriptPath`); TypeScript file names and `path.resolve` outputs must never be compared raw.
+- `lib/flag-kinds.mts` is the `--allow-flags` kind registry: valid ids and unwaivable ids per mode. Keep it in sync when a flag kind is added.
+- `lib/ts-mode.mts` owns the `--ts` mode: config validation, planner, and writes; `lib/proof.mts` owns the differential proof (baseline compile, the shared proof compiler, and the batch and single retry loop).
+- `lib/rename.mts` applies `.mts` writes: batched preflight that refuses unmerged and gitignored destinations, plain renames staged with one `git add` over explicit paths, content writes, consumer and config rewrites.
 - `lib/node-types.mts` locates the shipped `@types/node` for the probe.
 - `assets/readme/` holds the README SVG hero and the mechanism diagram.
 - `test/*.test.mts` holds rule fixtures, differential strictness checks, and the end-to-end fixtures that run `examples/mini-repo`, `examples/ts-bundler`, and `examples/ts-nodenext` through the real CLI. The `--ts` tests create temp git repositories under `.tmp/` (gitignored) so `tsc`, `esbuild`, and `@types/node` resolve from this repository's `node_modules`.
